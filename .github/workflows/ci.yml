@@ -59,27 +59,27 @@ jobs:
           fi
           gh release delete build-diag --yes --cleanup-tag >/dev/null 2>&1 || true
           mkdir -p dist-apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-NP14-x86_64-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-NP14-x86_64-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-v3.0-NP14-AMD-x86_64-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-v3.0-NP14-AMD-x86_64-release.apk
           ls -lh dist-apk/
 
       - name: Upload Android TV APKs Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AudioSelectorTV-NP14-x86_64-APK
+          name: AudioSelectorTV-v3.0-NP14-AMD-x86_64-APK
           path: dist-apk/*.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.0.0-np14"
+          TAG="v3.0.0-np14"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apk/*.apk --clobber
           else
             gh release create "$TAG" dist-apk/*.apk \
-              --title "AudioSelector TV v2.0.0 — Nexus Player 14 (LineageOS 21.0 x86_64)" \
-              --notes "APK pronto para instalar no Nexus Player 14 Android TV (LineageOS 21.0 x86_64 por @hmtheboy154 / BRTDTV). Inclui ativação via Root (su) das portas HDMI ALSA da GPU (/dev/snd/pcmC*D*p), bypass IntelHDMI, destravamento IEC958 Bitstream e liberação de todos os formatos 2.0, 2.1, 5.1, 7.1, Dolby Atmos, TrueHD e DTS-HD."
+              --title "AudioSelector TV v3.0.0 — Correção Root/ALSA + AMD Radeon Dual-HAL (NP14 x86_64)" \
+              --notes "v3.0.0 com leitura direta de /proc/asound (sem exigir su prévio), Ponte ADB Root Local (127.0.0.1:5555) + su multi-caminho, e configuração dupla dos dois HALs de áudio do LineageOS 21 x86_64 (audio.hdmi.x86 persist.audio.hdmi.* + audio.primary.x86 hal.audio.out.hdmi) otimizada para placas AMD Radeon."
           fi
 
   tv-simulator-test:

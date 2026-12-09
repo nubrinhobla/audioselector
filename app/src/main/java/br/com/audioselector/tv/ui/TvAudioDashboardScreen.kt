@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +63,7 @@ fun TvAudioDashboardScreen(
     onSelectPolicy: (PassthroughPolicy) -> Unit,
     onToggleFormat: (SurroundFormatSpec) -> Unit,
     onTestChannel: (SpeakerChannel) -> Unit,
+    onOpenDeveloperSettings: () -> Unit,
     onOpenSystemSoundSettings: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -73,105 +75,134 @@ fun TvAudioDashboardScreen(
                     listOf(TvBgDark, Color(0xFF0B132B), Color(0xFF060913))
                 )
             ),
-        contentPadding = PaddingValues(horizontal = 40.dp, vertical = 26.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        contentPadding = PaddingValues(horizontal = 36.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // Cabeçalho customizado Nexus Player 14 (LineageOS 21.0 x86_64)
+        // Cabeçalho v3.0 — Nexus Player 14 (AMD Radeon + Dual HAL + Root/ADB Bridge)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "AudioSelector TV • Nexus Player 14",
-                            color = TvAccentCyan,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (uiState.diagnostics?.hasRootAccess == true)
-                                        TvAccentGreen.copy(alpha = 0.22f)
-                                    else TvAccentAmber.copy(alpha = 0.22f)
-                                )
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = if (uiState.diagnostics?.hasRootAccess == true) "ROOT (su) ATIVO • x86_64" else "MODO SEM ROOT",
-                                color = if (uiState.diagnostics?.hasRootAccess == true) TvAccentGreen else TvAccentAmber,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
+                                text = "AudioSelector TV v3.0 • NP14 AMD/x86_64",
+                                color = TvAccentCyan,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
                             )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (uiState.diagnostics?.hasRootAccess == true)
+                                            TvAccentGreen.copy(alpha = 0.22f)
+                                        else TvAccentAmber.copy(alpha = 0.22f)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = uiState.diagnostics?.rootBackend?.labelPtBr ?: "Verificando...",
+                                    color = if (uiState.diagnostics?.hasRootAccess == true) TvAccentGreen else TvAccentAmber,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "LineageOS 21.0 x86_64 (@hmtheboy154 / BRTDTV) • Dual-HAL (audio.hdmi.x86 + audio.primary.x86) + IEC958",
+                            color = TvTextSecondary,
+                            fontSize = 13.sp,
+                        )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "LineageOS 21.0 x86_64 (@hmtheboy154 / BRTDTV) • GPU HDMI ALSA + IEC958 + FFmpeg C2/OMX (2.0 a Dolby Atmos)",
-                        color = TvTextSecondary,
-                        fontSize = 13.sp,
+                }
+
+                // Barra de ações principais (100% navegável por D-Pad)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TvFocusableActionButton(
+                        label = if (uiState.isApplyingRootFix) "ATIVANDO..." else "⚡ ATIVAR TUDO (AMD HDMI + 12 FORMATOS)",
+                        accentColor = TvAccentCyan,
+                        onClick = onActivateAllFormats,
+                    )
+
+                    TvFocusableActionButton(
+                        label = "Opções Desenvolvedor (Root / ADB)",
+                        accentColor = TvAccentAmber,
+                        onClick = onOpenDeveloperSettings,
+                    )
+
+                    TvFocusableActionButton(
+                        label = if (uiState.diagnostics?.persistOnBootEnabled == true) "Boot Auto: ON" else "Boot Auto: OFF",
+                        accentColor = TvAccentGreen,
+                        onClick = onTogglePersistBoot,
+                    )
+
+                    TvFocusableActionButton(
+                        label = "Som Android",
+                        accentColor = TvAccentPurple,
+                        onClick = onOpenSystemSoundSettings,
+                    )
+
+                    TvFocusableActionButton(
+                        label = "Re-escanear",
+                        accentColor = Color(0xFF475569),
+                        onClick = onRefresh,
                     )
                 }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                TvFocusableActionButton(
-                    label = if (uiState.isApplyingRootFix) "APLICANDO..." else "ATIVAR TUDO (ROOT + HDMI)",
-                    accentColor = TvAccentCyan,
-                    onClick = onActivateAllFormats,
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                TvFocusableActionButton(
-                    label = if (uiState.diagnostics?.persistOnBootEnabled == true) "Boot Auto: ON" else "Boot Auto: OFF",
-                    accentColor = TvAccentGreen,
-                    onClick = onTogglePersistBoot,
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                TvFocusableActionButton(
-                    label = "Som Android",
-                    accentColor = TvAccentPurple,
-                    onClick = onOpenSystemSoundSettings,
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                TvFocusableActionButton(
-                    label = "Re-escanear",
-                    accentColor = Color(0xFF334155),
-                    onClick = onRefresh,
-                )
             }
         }
 
-        // Mensagem de Feedback
+        // Banner de Status + Instrução Clara caso Root/ADB esteja desligado nas Opções do Desenvolvedor
         item {
-            uiState.statusBannerMessage?.let { msg ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0F2942))
-                        .border(1.dp, TvAccentCyan.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        .padding(14.dp)
-                ) {
-                    Text(text = msg, color = TvTextPrimary, fontSize = 14.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                uiState.statusBannerMessage?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0F2942))
+                            .border(1.dp, TvAccentCyan.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(text = msg, color = TvTextPrimary, fontSize = 13.sp)
+                    }
+                }
+
+                if (uiState.diagnostics != null && !uiState.diagnostics.hasRootAccess) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF3B1D0A))
+                            .border(1.dp, TvAccentAmber, RoundedCornerShape(12.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = "COMO LIBERAR GRAVAÇÃO DE SISTEMA NO NEXUS PLAYER 14 (SEM USAR OUTRO PC):\n" +
+                                "1) Clique no botão amarelo 'Opções Desenvolvedor (Root / ADB)' acima;\n" +
+                                "2) Ative 'Depuração USB' + 'Depuração por rede / ADB sobre Rede (porta 5555)' (ou 'Depuração enraizada / Acesso Root -> Apps');\n" +
+                                "3) Volte aqui e clique em 'Re-escanear' — o app vai se auto-conectar em 127.0.0.1:5555 como ROOT automaticamente!",
+                            color = Color(0xFFFDE68A),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
 
-        // Diagnóstico Kernel 6.x + HAL x86 + Portas HDMI ALSA da Placa de Vídeo
+        // 1. Portas ALSA HDMI reais lidas direto de /proc/asound (mesmo sem Root!)
         item {
             uiState.diagnostics?.let { diag ->
-                SectionTitle("1. Hardware PC x86_64 & Portas ALSA HDMI da Placa de Vídeo (/proc/asound)")
+                SectionTitle("1. Portas HDMI / DisplayPort da Placa AMD Radeon Lidas de /proc/asound (${diag.alsaHdmiNodes.size} encontradas)")
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
@@ -179,15 +210,27 @@ fun TvAudioDashboardScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF0C142C))
                         .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(12.dp))
-                        .padding(14.dp)
+                        .padding(12.dp)
                 ) {
-                    Text(
-                        text = "Kernel: ${diag.kernelVersion}  •  GPU: ${diag.gpuDriver}  •  HAL: ${diag.audioHalPrimary}  •  " +
-                            "hal.audio.out.hdmi=${diag.propHalAudioOutHdmi}  •  IEC958=${if (diag.iec958Unmuted) "ON (Bitstream Pronto)" else "MUTADO"}  •  " +
-                            "Codecs: ${if (diag.ffmpegC2Detected) "FFmpeg 7.1 C2 " else ""}${if (diag.brtdtvOmxDetected) "+ OMX BRTDTV" else ""}",
-                        color = TvTextSecondary,
-                        fontSize = 12.sp,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Kernel: ${diag.kernelVersion}  •  GPU: ${diag.gpuDriver}  •  IEC958=${if (diag.iec958Unmuted) "ON" else "OFF/Pendente"}",
+                            color = TvTextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "HAL Multicanal (audio.hdmi.x86): persist.audio.hdmi.card=${diag.propPersistHdmiCard} | device=${diag.propPersistHdmiDevice} | multichannel=${diag.propPersistHdmiMultichannel}  •  HAL Primário: hal.audio.out.hdmi=${diag.propHalAudioOutHdmi}",
+                            color = TvAccentCyan,
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = "/proc/asound/cards: ${diag.rawAsoundCardsSummary}",
+                            color = TvTextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -201,13 +244,19 @@ fun TvAudioDashboardScreen(
                             )
                         }
                     }
+                } else {
+                    Text(
+                        text = "Nenhum nó PCM encontrado em /proc/asound/pcm ou /dev/snd.",
+                        color = TvAccentAmber,
+                        fontSize = 13.sp,
+                    )
                 }
             }
         }
 
-        // Alinhamento PCM (16-bit vs 32-bit) & Pilha de Codecs C2 FFmpeg / OMX BRTDTV
+        // 2. Modo Dual-HAL + Bit-Depth
         item {
-            SectionTitle("2. Pilha de Codecs Nexus Player 14 (FFmpeg C2 / OMX BRTDTV) & Bit-Depth HAL")
+            SectionTitle("2. Modo de Decodificação (Bitstream vs FFmpeg 7.1 LPCM) & Formato PCM")
             Spacer(modifier = Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(CodecStackMode.entries) { mode ->
@@ -229,7 +278,7 @@ fun TvAudioDashboardScreen(
             }
         }
 
-        // Modos de Política Global Passthrough Android 14
+        // 3. Política Global Android 14
         item {
             SectionTitle("3. Política Global Android 14 (encoded_surround_output)")
             Spacer(modifier = Modifier.height(10.dp))
@@ -244,7 +293,7 @@ fun TvAudioDashboardScreen(
             }
         }
 
-        // Matriz Completa de Formatos 2.0, 2.1, 5.1, 7.1, Dolby Atmos, TrueHD, DTS-HD
+        // 4. Matriz Completa de Formatos 2.0, 2.1, 5.1, 7.1, Dolby Atmos, TrueHD, DTS-HD
         item {
             SectionTitle("4. Formatos Ativados na Fonte (${uiState.formatStatuses.count { it.enabledInSystem }}/${uiState.formatStatuses.size} Liberados)")
             Spacer(modifier = Modifier.height(10.dp))
@@ -270,9 +319,9 @@ fun TvAudioDashboardScreen(
             }
         }
 
-        // Gerador de Teste de Canais (2.0 -> 7.1.4 Atmos)
+        // 5. Gerador de Teste de Canais
         item {
-            SectionTitle("5. Teste Acústico de Caixas via HDMI da GPU (2.0 • 2.1 • 5.1 • 7.1 • Atmos)")
+            SectionTitle("5. Teste Acústico de Caixas via HDMI da Placa AMD (2.0 • 2.1 • 5.1 • 7.1 • Atmos)")
             Spacer(modifier = Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(SpeakerChannel.entries) { channel ->
@@ -280,6 +329,29 @@ fun TvAudioDashboardScreen(
                         channel = channel,
                         isPlaying = uiState.activeTestingChannel == channel,
                         onClick = { onTestChannel(channel) }
+                    )
+                }
+            }
+        }
+
+        // 6. Log Técnico Real de Execução
+        item {
+            uiState.diagnostics?.let { diag ->
+                SectionTitle("6. Log Técnico de Diagnóstico Root / ALSA")
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF050811))
+                        .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "Privilégio: ${diag.suDiagnosticDetail}\nÚltimo comando: ${diag.lastExecutionLog}",
+                        color = Color(0xFF7DD3FC),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
                     )
                 }
             }
@@ -305,7 +377,7 @@ private fun TvAlsaNodeCard(
     var isFocused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .width(330.dp)
+            .width(340.dp)
             .onFocusChanged { isFocused = it.isFocused }
             .clip(RoundedCornerShape(14.dp))
             .background(if (node.isCurrentlyRoutedInHal) Color(0xFF0E2A2F) else TvCardBg)
@@ -315,6 +387,7 @@ private fun TvAlsaNodeCard(
                     isFocused -> Color.White
                     node.isCurrentlyRoutedInHal -> TvAccentGreen
                     node.eldConnected -> TvAccentCyan
+                    node.isAmdGpuHdmi -> TvAccentPurple
                     else -> Color(0xFF1E293B)
                 },
                 shape = RoundedCornerShape(14.dp)
@@ -337,37 +410,39 @@ private fun TvAlsaNodeCard(
                 )
                 Text(
                     text = when {
-                        node.isCurrentlyRoutedInHal -> "● ROTEADO NO HAL"
-                        node.eldConnected -> "TV CONECTADA"
-                        else -> "DESCONECTADO"
+                        node.isCurrentlyRoutedInHal -> "● ATIVO NO HAL"
+                        node.eldConnected -> "TV CONECTADA (ELD)"
+                        node.isAmdGpuHdmi -> "PINO AMD HDMI"
+                        else -> "SAÍDA ALSA"
                     },
-                    color = if (node.isCurrentlyRoutedInHal || node.eldConnected) TvAccentGreen else TvTextSecondary,
+                    color = when {
+                        node.isCurrentlyRoutedInHal || node.eldConnected -> TvAccentGreen
+                        node.isAmdGpuHdmi -> TvAccentCyan
+                        else -> TvTextSecondary
+                    },
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${node.cardId}: ${node.deviceTitle}${node.monitorName?.let { " → $it" } ?: ""}",
+                text = "[${node.cardId}] ${node.deviceTitle}${node.monitorName?.let { " → $it" } ?: ""}",
                 color = TvTextPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
             )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = node.cardDriverDescription,
+                color = TvAccentPurple,
+                fontSize = 11.sp,
+            )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "ELD: até ${node.eldMaxChannels} canais • Codecs: ${node.eldSupportedCodecs.ifEmpty { listOf("LPCM") }.joinToString(", ")}",
+                text = "Card=${node.cardNumber}, Dev=${node.deviceNumber} • Máx ${node.eldMaxChannels}ch • ${node.eldSupportedCodecs.ifEmpty { listOf("LPCM / Bitstream") }.joinToString(", ")}",
                 color = TvTextSecondary,
                 fontSize = 11.sp,
             )
-            if (node.isIgnoredIntelHdmiBug) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "⚠ Bug IntelHDMI detectado no audio_hw.c — clique para forçar bypass!",
-                    color = TvAccentAmber,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
         }
     }
 }
@@ -435,11 +510,11 @@ private fun TvFocusableActionButton(
             )
             .focusable()
             .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .padding(horizontal = 15.dp, vertical = 11.dp)
     ) {
         Text(
             text = label,
-            color = if (isFocused && (accentColor == TvAccentCyan || accentColor == TvAccentGreen)) Color.Black else TvTextPrimary,
+            color = if (isFocused && (accentColor == TvAccentCyan || accentColor == TvAccentGreen || accentColor == TvAccentAmber)) Color.Black else TvTextPrimary,
             fontWeight = FontWeight.Bold,
             fontSize = 12.sp,
         )
@@ -560,9 +635,9 @@ private fun TvFormatToggleCard(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = buildString {
-                    append(if (status.reportedByHdmiSink) "ELD GPU: Suportado" else "ELD GPU: Passthrough Forçado")
+                    append(if (status.reportedByHdmiSink) "ELD GPU AMD: Suportado" else "ELD GPU AMD: Passthrough Forçado")
                     append("  •  ")
-                    append(if (status.spec.requiresEarCOrHdmi21) "HDMI Direto GPU / eARC" else "HDMI / ARC / IEC958")
+                    append(if (status.spec.requiresEarCOrHdmi21) "HDMI Direto GPU AMD / eARC" else "HDMI / ARC / IEC958")
                 },
                 color = if (status.reportedByHdmiSink) TvAccentGreen else TvAccentCyan,
                 fontSize = 11.sp,

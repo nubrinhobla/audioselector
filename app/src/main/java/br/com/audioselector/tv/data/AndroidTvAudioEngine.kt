@@ -25,14 +25,6 @@ import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.sin
 
-/**
- * Motor principal de áudio calibrado especificamente para:
- * **Nexus Player 14 Android TV (LineageOS 21.0 x86_64 por @hmtheboy154 / BRTDTV)**
- * - Kernels Linux 6.1 / 6.7 / 6.9 / 6.12
- * - MESA 3D 26.0.3 (Intel i915/xe, AMD amdgpu/radeon, NVIDIA)
- * - Codecs C2 FFmpeg 7.1 (até 8ch 192kHz) + OMX BRTDTV
- * - Root (`su`) integrado para controle ALSA (`/proc/asound`, `hal.audio.out.hdmi`, `IEC958`).
- */
 class AndroidTvAudioEngine(
     private val context: Context,
     private val rootController: RootX86AudioController = RootX86AudioController(),
@@ -51,47 +43,75 @@ class AndroidTvAudioEngine(
     }
 
     override fun getNexusPlayerDiagnostics(): NexusPlayer14Diagnostics {
-        val hasRoot = rootController.checkSuAvailable()
+        val hasSecurePerm = hasWriteSecureSettingsPermission()
+        val probe = rootController.probePrivilegeBackend(hasSecurePerm)
+        val hasRootShell = probe.backend.canExecuteRootShell
+
         val kernel = System.getProperty("os.version") ?: "Linux 6.x x86_64"
         val propOut = rootController.readSystemProperty("hal.audio.out", "")
         val propHdmi = rootController.readSystemProperty("hal.audio.out.hdmi", "")
+        val persistCard = rootController.readSystemProperty("persist.audio.hdmi.card", "")
+        val persistCardNum = rootController.readSystemProperty("persist.audio.hdmi.card_num", "")
+        val persistDev = rootController.readSystemProperty("persist.audio.hdmi.device", "")
+        val persistMulti = rootController.readSystemProperty("persist.audio.hdmi.multichannel", "false")
+            .equals("true", ignoreCase = true)
+
         val propPrimaryHdmi = rootController.readSystemProperty("hal.audio.primary.hdmi", "0") == "1" ||
             rootController.readSystemProperty("hal.audio.primary.hdmi", "false").equals("true", ignoreCase = true)
         val propFormat = rootController.readSystemProperty("hal.audio.out.hdmi.format", "0").toIntOrNull() ?: 0
         val audioHal = rootController.readSystemProperty("ro.hardware.audio.primary", "x86")
         val (hasFfmpegC2, hasOmx) = rootController.detectCodecStack()
 
-        val alsaNodes = if (hasRoot) {
-            rootController.scanAlsaHdmiNodes(propOut, propHdmi)
-        } else {
-            emptyList()
-        }
+        val cardsRaw = rootController.readProcAsoundCardsRaw()
+
+        // AGORA SEMPRE ESCANEIA /proc/asound MESMO SEM ROOT!
+        val alsaNodes = rootController.scanAlsaHdmiNodes(
+            activeHalOut = propOut,
+            activeHalHdmi = propHdmi,
+            persistCard = persistCard,
+            persistCardNum = persistCardNum,
+            persistDevice = persistDev,
+        )
 
         val activeCard = alsaNodes.firstOrNull { it.isCurrentlyRoutedInHal }?.cardNumber
+            ?: alsaNodes.firstOrNull { it.isAmdGpuHdmi }?.cardNumber
             ?: alsaNodes.firstOrNull()?.cardNumber ?: 0
-        val iecUnmuted = if (hasRoot) rootController.checkIec958Unmuted(activeCard) else false
+
+        val iecUnmuted = rootController.checkIec958Unmuted(activeCard)
+
+        val cardsSummary = cardsRaw.lineSequence()
+            .filter { it.contains("[") }
+            .joinToString("  |  ") { it.trim() }
+            .ifEmpty { "Nenhuma entrada lida em /proc/asound/cards" }
 
         return NexusPlayer14Diagnostics(
-            hasRootAccess = hasRoot,
+            rootBackend = probe.backend,
+            hasRootAccess = hasRootShell,
+            suDiagnosticDetail = probe.detail,
             kernelVersion = kernel,
             buildFingerprint = Build.DISPLAY ?: "LineageOS 21.0 x86_64 TV",
-            gpuDriver = if (hasRoot) rootController.detectGpuDriver() else "MESA 3D 26.0.3",
+            gpuDriver = rootController.detectGpuDriver(cardsRaw),
             audioHalPrimary = audioHal,
-            propHalAudioOut = propOut.ifEmpty { "(automático / padrão)" },
-            propHalAudioOutHdmi = propHdmi.ifEmpty { "(não fixado — sujeito ao bug IntelHDMI)" },
+            propHalAudioOut = propOut.ifEmpty { "(padrão)" },
+            propHalAudioOutHdmi = propHdmi.ifEmpty { "(não fixado)" },
+            propPersistHdmiCard = persistCard.ifEmpty { "(padrão)" },
+            propPersistHdmiDevice = persistDev.ifEmpty { "(auto)" },
+            propPersistHdmiMultichannel = persistMulti,
             propHalAudioPrimaryHdmi = propPrimaryHdmi,
             propHalAudioHdmiFormat = propFormat,
             ffmpegC2Detected = hasFfmpegC2,
             brtdtvOmxDetected = hasOmx,
             iec958Unmuted = iecUnmuted,
             persistOnBootEnabled = prefs.getBoolean(KEY_PERSIST_ON_BOOT, true),
+            rawAsoundCardsSummary = cardsSummary,
             alsaHdmiNodes = alsaNodes,
+            lastExecutionLog = rootController.lastCommandLog,
         )
     }
 
     override fun getSelectedCodecStackMode(): CodecStackMode {
-        val saved = prefs.getString(KEY_CODEC_STACK_MODE, CodecStackMode.PASSTHROUGH_FIRST.id)
-        return CodecStackMode.entries.find { it.id == saved } ?: CodecStackMode.PASSTHROUGH_FIRST
+        val saved = prefs.getString(KEY_CODEC_STACK_MODE, CodecStackMode.HYBRID_AUTO.id)
+        return CodecStackMode.entries.find { it.id == saved } ?: CodecStackMode.HYBRID_AUTO
     }
 
     override fun setCodecStackMode(mode: CodecStackMode) {
@@ -212,6 +232,8 @@ class AndroidTvAudioEngine(
         prefs.edit()
             .putString(KEY_SAVED_ALSA_PCM_NODE, node.pcmNodeName)
             .putInt(KEY_SAVED_ALSA_CARD, node.cardNumber)
+            .putInt(KEY_SAVED_ALSA_DEV, node.deviceNumber)
+            .putString(KEY_SAVED_ALSA_CARD_ID, node.cardId)
             .putInt(KEY_SAVED_ALSA_BIT_DEPTH, bitDepth.propValue)
             .putString(KEY_POLICY_ID, PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS.id)
             .apply()
@@ -221,23 +243,26 @@ class AndroidTvAudioEngine(
             .distinct()
             .joinToString(",")
 
-        return rootController.activateGpuHdmiFullFormats(
+        val ok = rootController.activateGpuHdmiFullFormats(
             packageName = context.packageName,
-            pcmNodeName = node.pcmNodeName,
-            cardNumber = node.cardNumber,
+            node = node,
             bitDepth = bitDepth,
             enabledEncodingIdsCsv = allEncodingsCsv,
+            enableMultichannelLpcm = true,
             restartAudioServer = restartAudioServer,
         )
+
+        // Também grava via ContentResolver local caso WRITE_SECURE_SETTINGS tenha acabado de ser concedida
+        writeAndroid14SurroundSettings(PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS)
+        return ok
     }
 
-    /**
-     * Chamado pelo `AlsaHdmiBootReceiver` no `BOOT_COMPLETED` do Nexus Player 14.
-     */
     suspend fun reapplySavedX86HdmiConfigOnBoot() {
         if (!prefs.getBoolean(KEY_PERSIST_ON_BOOT, true)) return
         val savedPcm = prefs.getString(KEY_SAVED_ALSA_PCM_NODE, null) ?: return
         val savedCard = prefs.getInt(KEY_SAVED_ALSA_CARD, 0)
+        val savedDev = prefs.getInt(KEY_SAVED_ALSA_DEV, 3)
+        val savedCardId = prefs.getString(KEY_SAVED_ALSA_CARD_ID, "HDMI") ?: "HDMI"
         val savedBitDepthVal = prefs.getInt(KEY_SAVED_ALSA_BIT_DEPTH, HalPcmBitDepth.S16_LE.propValue)
         val bitDepth = HalPcmBitDepth.entries.find { it.propValue == savedBitDepthVal }
             ?: HalPcmBitDepth.S16_LE
@@ -247,12 +272,28 @@ class AndroidTvAudioEngine(
             .distinct()
             .joinToString(",")
 
-        rootController.activateGpuHdmiFullFormats(
-            packageName = context.packageName,
+        val savedNode = AlsaHdmiNode(
             pcmNodeName = savedPcm,
             cardNumber = savedCard,
+            deviceNumber = savedDev,
+            cardId = savedCardId,
+            cardDriverDescription = savedCardId,
+            deviceTitle = "HDMI $savedDev",
+            monitorName = null,
+            eldConnected = true,
+            eldMaxChannels = 8,
+            eldSupportedCodecs = emptyList(),
+            isAmdGpuHdmi = true,
+            isIgnoredIntelHdmiBug = false,
+            isCurrentlyRoutedInHal = true,
+        )
+
+        rootController.activateGpuHdmiFullFormats(
+            packageName = context.packageName,
+            node = savedNode,
             bitDepth = bitDepth,
             enabledEncodingIdsCsv = enabledCsv,
+            enableMultichannelLpcm = true,
             restartAudioServer = true,
         )
     }
@@ -299,7 +340,6 @@ class AndroidTvAudioEngine(
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(pcmBuffer.size * 2)
 
-            // Fallback automático para Estéreo 2.0 se o HAL primário x86 estiver aberto em 2ch
             val track = runCatching {
                 AudioTrack.Builder()
                     .setAudioAttributes(audioAttributes)
@@ -382,35 +422,18 @@ class AndroidTvAudioEngine(
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                 .build()
 
-            // Android 14 (API 34) nativo no Nexus Player 14
             AudioManager.getDirectPlaybackSupport(format, attrs) !=
                 AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
         }.getOrDefault(spec == SurroundFormatSpec.PCM_2_0)
     }
 
     private fun writeAndroid14SurroundSettings(policy: PassthroughPolicy): Boolean {
+        if (!hasWriteSecureSettingsPermission()) return false
+
         val enabledEncodingsCsv = getManualEnabledSet()
             .mapNotNull { id -> SurroundFormatSpec.entries.find { it.id == id }?.androidEncoding }
             .distinct()
             .joinToString(",")
-
-        // Se ainda não tiver WRITE_SECURE_SETTINGS, usa Root (`su`) do Nexus Player 14 para auto-conceder!
-        if (!hasWriteSecureSettingsPermission() && rootController.checkSuAvailable()) {
-            val activeCard = prefs.getInt(KEY_SAVED_ALSA_CARD, 0)
-            val activePcm = prefs.getString(KEY_SAVED_ALSA_PCM_NODE, "pcmC0D3p") ?: "pcmC0D3p"
-            kotlinx.coroutines.runBlocking {
-                rootController.activateGpuHdmiFullFormats(
-                    packageName = context.packageName,
-                    pcmNodeName = activePcm,
-                    cardNumber = activeCard,
-                    bitDepth = HalPcmBitDepth.S16_LE,
-                    enabledEncodingIdsCsv = enabledEncodingsCsv,
-                    restartAudioServer = false,
-                )
-            }
-        }
-
-        if (!hasWriteSecureSettingsPermission()) return false
 
         return runCatching {
             Settings.Global.putInt(
@@ -462,7 +485,7 @@ class AndroidTvAudioEngine(
     }
 
     private fun mapDeviceTypeLabel(type: Int): String = when (type) {
-        AudioDeviceInfo.TYPE_HDMI -> "HDMI Placa de Vídeo (x86_64)"
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI Placa de Vídeo AMD (x86_64)"
         AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC"
         AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC (Alta Banda)"
         AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> "HDMI/ALSA Line Digital"
@@ -480,6 +503,8 @@ class AndroidTvAudioEngine(
         private const val KEY_PERSIST_ON_BOOT = "persist_alsa_hdmi_on_boot"
         private const val KEY_SAVED_ALSA_PCM_NODE = "saved_alsa_pcm_node"
         private const val KEY_SAVED_ALSA_CARD = "saved_alsa_card"
+        private const val KEY_SAVED_ALSA_DEV = "saved_alsa_dev"
+        private const val KEY_SAVED_ALSA_CARD_ID = "saved_alsa_card_id"
         private const val KEY_SAVED_ALSA_BIT_DEPTH = "saved_alsa_bit_depth"
 
         private const val SETTING_ENCODED_SURROUND_OUTPUT = "encoded_surround_output"

@@ -13,17 +13,19 @@ import br.com.audioselector.tv.domain.model.PassthroughPolicy
 import br.com.audioselector.tv.domain.model.SpeakerChannel
 import br.com.audioselector.tv.domain.model.SurroundFormatSpec
 import br.com.audioselector.tv.domain.repository.TvAudioEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class AudioDashboardUiState(
     val diagnostics: NexusPlayer14Diagnostics? = null,
     val sinks: List<AudioOutputSink> = emptyList(),
     val policy: PassthroughPolicy = PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS,
-    val codecStackMode: CodecStackMode = CodecStackMode.PASSTHROUGH_FIRST,
+    val codecStackMode: CodecStackMode = CodecStackMode.HYBRID_AUTO,
     val selectedBitDepth: HalPcmBitDepth = HalPcmBitDepth.S16_LE,
     val formatStatuses: List<AudioFormatStatus> = emptyList(),
     val hasSecurePermission: Boolean = false,
@@ -44,78 +46,103 @@ class AudioSelectorViewModel(
     }
 
     fun refreshSystemAudioState() {
-        val diag = engine.getNexusPlayerDiagnostics()
-        val currentPolicy = engine.getCurrentPolicy()
-        val sinks = engine.getConnectedSinks()
-        val statuses = engine.getFormatStatuses(currentPolicy)
-        val hasPerm = engine.hasWriteSecureSettingsPermission()
-        val codecMode = engine.getSelectedCodecStackMode()
-        val bitDepth = HalPcmBitDepth.entries.find { it.propValue == diag.propHalAudioHdmiFormat }
-            ?: HalPcmBitDepth.S16_LE
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(statusBannerMessage = "Escaneando /proc/asound (GPU AMD Radeon), portas HDMI e privilégios Root/ADB...")
+            }
+            val snapshot = withContext(Dispatchers.IO) {
+                val diag = engine.getNexusPlayerDiagnostics()
+                val currentPolicy = engine.getCurrentPolicy()
+                val sinks = engine.getConnectedSinks()
+                val statuses = engine.getFormatStatuses(currentPolicy)
+                val hasPerm = engine.hasWriteSecureSettingsPermission()
+                val codecMode = engine.getSelectedCodecStackMode()
+                val bitDepth = HalPcmBitDepth.entries.find { it.propValue == diag.propHalAudioHdmiFormat }
+                    ?: HalPcmBitDepth.S16_LE
+                RefreshSnapshot(diag, sinks, currentPolicy, codecMode, bitDepth, statuses, hasPerm)
+            }
 
-        _uiState.update {
-            it.copy(
-                diagnostics = diag,
-                sinks = sinks,
-                policy = currentPolicy,
-                codecStackMode = codecMode,
-                selectedBitDepth = bitDepth,
-                formatStatuses = statuses,
-                hasSecurePermission = hasPerm,
-            )
+            _uiState.update {
+                it.copy(
+                    diagnostics = snapshot.diag,
+                    sinks = snapshot.sinks,
+                    policy = snapshot.policy,
+                    codecStackMode = snapshot.codecMode,
+                    selectedBitDepth = snapshot.bitDepth,
+                    formatStatuses = snapshot.statuses,
+                    hasSecurePermission = snapshot.hasPerm,
+                    statusBannerMessage = "Escaneamento concluído: ${snapshot.diag.alsaHdmiNodes.size} saídas ALSA detectadas • ${snapshot.diag.suDiagnosticDetail}"
+                )
+            }
         }
     }
 
     /**
-     * Ação 1-Clique do Nexus Player 14:
-     * Escolhe automaticamente o nó HDMI conectado na GPU (`eldConnected = true`),
-     * contorna o bloqueio IntelHDMI do `audio_hw.c`, destrava o switch ALSA `IEC958`
-     * e ativa todos os formatos 2.0, 2.1, 5.1, 7.1, Dolby Atmos, TrueHD e DTS-HD via Root!
+     * Ação 1-Clique calibrada para Placa AMD Radeon no Nexus Player 14:
+     * Prioriza o pino HDMI da GPU AMD conectado via ELD (`eldConnected = true`),
+     * configura AMBOS os HALs (`persist.audio.hdmi.*` + `hal.audio.out.hdmi`),
+     * destrava `IEC958` e libera todos os 12 formatos (2.0 a Dolby Atmos/TrueHD/DTS-HD)!
      */
     fun activateAllSourceFormats() {
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isApplyingRootFix = true,
-                    statusBannerMessage = "Aplicando roteamento ALSA HDMI (Root) + IEC958 + Todos os Formatos no Nexus Player 14..."
+                    statusBannerMessage = "Ativando HDMI da Placa AMD Radeon (HAL Primário + HAL Multicanal + IEC958 + 12 Formatos)..."
                 )
             }
 
-            val diag = engine.getNexusPlayerDiagnostics()
-            val preferredHdmiNode = diag.alsaHdmiNodes.firstOrNull { it.eldConnected }
-                ?: diag.alsaHdmiNodes.firstOrNull { it.deviceTitle.contains("HDMI", ignoreCase = true) }
-                ?: diag.alsaHdmiNodes.firstOrNull()
+            val result = withContext(Dispatchers.IO) {
+                val diag = engine.getNexusPlayerDiagnostics()
+                val preferredHdmiNode = diag.alsaHdmiNodes.firstOrNull { it.eldConnected && it.isAmdGpuHdmi }
+                    ?: diag.alsaHdmiNodes.firstOrNull { it.eldConnected }
+                    ?: diag.alsaHdmiNodes.firstOrNull { it.isAmdGpuHdmi }
+                    ?: diag.alsaHdmiNodes.firstOrNull { it.deviceTitle.contains("HDMI", ignoreCase = true) }
+                    ?: diag.alsaHdmiNodes.firstOrNull()
 
-            val rootSuccess = if (diag.hasRootAccess && preferredHdmiNode != null) {
-                engine.routeGpuAlsaHdmiNode(
-                    node = preferredHdmiNode,
-                    bitDepth = _uiState.value.selectedBitDepth,
-                    restartAudioServer = true,
-                )
-            } else {
-                engine.enableAllSourceFormats()
+                val rootSuccess = if (preferredHdmiNode != null) {
+                    engine.routeGpuAlsaHdmiNode(
+                        node = preferredHdmiNode,
+                        bitDepth = _uiState.value.selectedBitDepth,
+                        restartAudioServer = true,
+                    )
+                } else {
+                    false
+                }
+
+                val globalApplied = engine.enableAllSourceFormats()
+                val updatedDiag = engine.getNexusPlayerDiagnostics()
+                val updatedPolicy = engine.getCurrentPolicy()
+                val statuses = engine.getFormatStatuses(updatedPolicy)
+                Triple(rootSuccess || globalApplied, preferredHdmiNode, RefreshSnapshot(
+                    updatedDiag,
+                    engine.getConnectedSinks(),
+                    updatedPolicy,
+                    engine.getSelectedCodecStackMode(),
+                    _uiState.value.selectedBitDepth,
+                    statuses,
+                    engine.hasWriteSecureSettingsPermission(),
+                ))
             }
 
-            engine.enableAllSourceFormats()
-            val updatedDiag = engine.getNexusPlayerDiagnostics()
-            val updatedPolicy = engine.getCurrentPolicy()
-            val statuses = engine.getFormatStatuses(updatedPolicy)
-
-            val message = if (rootSuccess && diag.hasRootAccess) {
-                "ROOT ATIVO: Placa GPU '${preferredHdmiNode?.pcmNodeName ?: "HDMI"}' fixada no HAL x86 + IEC958 ligado + 12 Formatos (2.0 a Dolby Atmos/TrueHD/DTS-HD) liberados!"
-            } else if (rootSuccess) {
-                "Todos os formatos da fonte (2.0 a Dolby Atmos) ativados nas configurações globais do Android 14!"
+            val (ok, node, snap) = result
+            val msg = if (ok && snap.diag.hasRootAccess) {
+                "SUCESSO! Placa AMD '${node?.pcmNodeName ?: "HDMI"}' (${node?.cardId} dev ${node?.deviceNumber}) ativada em persist.audio.hdmi + hal.audio.out.hdmi + IEC958 ON + Todos os formatos liberados!"
+            } else if (ok) {
+                "Formatos globais Android 14 ativados! Para fixar o pino ALSA ${node?.pcmNodeName ?: "HDMI"} da AMD Radeon, ative 'Depuração por Rede (ADB)' ou 'Acesso Root -> Apps' nas Opções do Desenvolvedor."
             } else {
-                "Perfil salvo! Conceda acesso Superusuário (su) quando solicitado pelo LineageOS 21."
+                "Atenção: ${snap.diag.suDiagnosticDetail} — Abra 'Opções do Desenvolvedor' (botão no topo) e ligue 'Depuração por Rede / Acesso Root'."
             }
 
             _uiState.update {
                 it.copy(
                     isApplyingRootFix = false,
-                    diagnostics = updatedDiag,
-                    policy = updatedPolicy,
-                    formatStatuses = statuses,
-                    statusBannerMessage = message,
+                    diagnostics = snap.diag,
+                    sinks = snap.sinks,
+                    policy = snap.policy,
+                    formatStatuses = snap.statuses,
+                    hasSecurePermission = snap.hasPerm,
+                    statusBannerMessage = msg,
                 )
             }
         }
@@ -126,28 +153,30 @@ class AudioSelectorViewModel(
             _uiState.update {
                 it.copy(
                     isApplyingRootFix = true,
-                    statusBannerMessage = "Fixando saída ALSA ${node.pcmNodeName} (${node.deviceTitle}) via Root e reiniciando audioserver..."
+                    statusBannerMessage = "Roteando saída AMD/ALSA /dev/snd/${node.pcmNodeName} (Card=${node.cardId}, Dev=${node.deviceNumber}) e reiniciando HAL..."
                 )
             }
-            val ok = engine.routeGpuAlsaHdmiNode(
-                node = node,
-                bitDepth = _uiState.value.selectedBitDepth,
-                restartAudioServer = true,
-            )
-            val updatedDiag = engine.getNexusPlayerDiagnostics()
-            val updatedPolicy = engine.getCurrentPolicy()
-            val statuses = engine.getFormatStatuses(updatedPolicy)
+            val (ok, updatedDiag, statuses) = withContext(Dispatchers.IO) {
+                val applied = engine.routeGpuAlsaHdmiNode(
+                    node = node,
+                    bitDepth = _uiState.value.selectedBitDepth,
+                    restartAudioServer = true,
+                )
+                val d = engine.getNexusPlayerDiagnostics()
+                val p = engine.getCurrentPolicy()
+                Triple(applied, d, engine.getFormatStatuses(p))
+            }
 
             _uiState.update {
                 it.copy(
                     isApplyingRootFix = false,
                     diagnostics = updatedDiag,
-                    policy = updatedPolicy,
+                    policy = engine.getCurrentPolicy(),
                     formatStatuses = statuses,
                     statusBannerMessage = if (ok) {
-                        "Saída HDMI da GPU alterada para ${node.pcmNodeName} (${node.monitorName ?: node.deviceTitle}) com IEC958 Bitstream ativo!"
+                        "ATIVO: /dev/snd/${node.pcmNodeName} (${node.monitorName ?: node.deviceTitle}) gravado em persist.audio.hdmi.card=${node.cardId}, device=${node.deviceNumber}, multichannel=true!"
                     } else {
-                        "Falha ao executar comando su para ${node.pcmNodeName}. Verifique a permissão Root no Nexus Player 14."
+                        "Não foi possível gravar via Root/ADB (${updatedDiag.suDiagnosticDetail}). Ligue 'Depuração por Rede' nas Opções do Desenvolvedor e clique novamente!"
                     }
                 )
             }
@@ -158,7 +187,7 @@ class AudioSelectorViewModel(
         _uiState.update {
             it.copy(
                 selectedBitDepth = bitDepth,
-                statusBannerMessage = "Formato PCM do HAL x86 definido para: ${bitDepth.labelPtBr}. Clique na porta HDMI da GPU para reaplicar."
+                statusBannerMessage = "Bit-Depth selecionado: ${bitDepth.labelPtBr}. Clique na porta HDMI da sua AMD Radeon para aplicar."
             )
         }
     }
@@ -168,7 +197,7 @@ class AudioSelectorViewModel(
         _uiState.update {
             it.copy(
                 codecStackMode = mode,
-                statusBannerMessage = "Pilha C2 FFmpeg / OMX BRTDTV ajustada para: ${mode.titlePtBr}"
+                statusBannerMessage = "Modo de áudio ajustado: ${mode.titlePtBr}"
             )
         }
     }
@@ -177,51 +206,45 @@ class AudioSelectorViewModel(
         val current = _uiState.value.diagnostics?.persistOnBootEnabled ?: true
         val next = !current
         engine.setPersistOnBoot(next)
-        val updatedDiag = engine.getNexusPlayerDiagnostics()
-        _uiState.update {
-            it.copy(
-                diagnostics = updatedDiag,
-                statusBannerMessage = if (next) {
-                    "Auto-ativação no Boot ATIVADA: hal.audio.out.hdmi e IEC958 serão restaurados sempre que ligar o PC."
-                } else {
-                    "Auto-ativação no Boot DESATIVADA."
-                }
-            )
-        }
+        refreshSystemAudioState()
     }
 
     fun selectPolicy(policy: PassthroughPolicy) {
-        val appliedGlobally = engine.applyPolicy(policy)
-        val statuses = engine.getFormatStatuses(policy)
-
-        val message = if (appliedGlobally) {
-            "Modo '${policy.titlePtBr}' gravado no Settings.Global do Nexus Player 14."
-        } else {
-            "Modo '${policy.titlePtBr}' selecionado."
-        }
-
-        _uiState.update {
-            it.copy(
-                policy = policy,
-                formatStatuses = statuses,
-                statusBannerMessage = message,
-            )
+        viewModelScope.launch {
+            val (appliedGlobally, statuses) = withContext(Dispatchers.IO) {
+                val ok = engine.applyPolicy(policy)
+                ok to engine.getFormatStatuses(policy)
+            }
+            _uiState.update {
+                it.copy(
+                    policy = policy,
+                    formatStatuses = statuses,
+                    statusBannerMessage = if (appliedGlobally) {
+                        "Política '${policy.titlePtBr}' gravada no Settings.Global do Nexus Player 14!"
+                    } else {
+                        "Política '${policy.titlePtBr}' selecionada (aguardando permissão Root/ADB para gravação global)."
+                    }
+                )
+            }
         }
     }
 
     fun toggleFormat(spec: SurroundFormatSpec) {
-        val current = _uiState.value.formatStatuses.find { it.spec == spec }?.enabledInSystem ?: false
-        val targetState = !current
-        engine.setFormatEnabled(spec, targetState)
-        val updatedPolicy = engine.getCurrentPolicy()
-        val statuses = engine.getFormatStatuses(updatedPolicy)
-
-        _uiState.update {
-            it.copy(
-                policy = updatedPolicy,
-                formatStatuses = statuses,
-                statusBannerMessage = "${spec.displayName} (${spec.channelBadge}): ${if (targetState) "ATIVADO" else "DESATIVADO"}"
-            )
+        viewModelScope.launch {
+            val current = _uiState.value.formatStatuses.find { it.spec == spec }?.enabledInSystem ?: false
+            val targetState = !current
+            val (updatedPolicy, statuses) = withContext(Dispatchers.IO) {
+                engine.setFormatEnabled(spec, targetState)
+                val p = engine.getCurrentPolicy()
+                p to engine.getFormatStatuses(p)
+            }
+            _uiState.update {
+                it.copy(
+                    policy = updatedPolicy,
+                    formatStatuses = statuses,
+                    statusBannerMessage = "${spec.displayName} (${spec.channelBadge}): ${if (targetState) "ATIVADO" else "DESATIVADO"}"
+                )
+            }
         }
     }
 
@@ -244,6 +267,16 @@ class AudioSelectorViewModel(
             }
         }
     }
+
+    private data class RefreshSnapshot(
+        val diag: NexusPlayer14Diagnostics,
+        val sinks: List<AudioOutputSink>,
+        val policy: PassthroughPolicy,
+        val codecMode: CodecStackMode,
+        val bitDepth: HalPcmBitDepth,
+        val statuses: List<AudioFormatStatus>,
+        val hasPerm: Boolean,
+    )
 
     companion object {
         fun provideFactory(engine: TvAudioEngine): ViewModelProvider.Factory =

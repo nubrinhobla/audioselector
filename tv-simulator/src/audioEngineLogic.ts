@@ -316,18 +316,27 @@ export function buildNexusPlayer14RootScript(
   ).join(',');
 
   const c = alsaNode.cardNumber;
+  const d = alsaNode.deviceNumber;
+  const cardId = alsaNode.cardId;
   const pcm = alsaNode.pcmNodeName;
 
   const rootScript = [
-    `# Executado automaticamente via Root (su) pelo AudioSelector TV no Nexus Player 14 (LineageOS 21 x86_64)`,
+    `# Executado pelo AudioSelector TV v3.0 (via su OU Ponte ADB Local 127.0.0.1:5555) no Nexus Player 14`,
+    `# 1) HAL Multicanal HDMI (audio.hdmi.x86 / tinyaudio_hw.c — Persistente no disco!)`,
+    `setprop persist.audio.hdmi.card ${cardId}`,
+    `setprop persist.audio.hdmi.card_num ${c}`,
+    `setprop persist.audio.hdmi.device ${d}`,
+    `setprop persist.audio.hdmi.multichannel true`,
+    `# 2) HAL Primário (audio.primary.x86 / audio_hw.c)`,
     `setprop hal.audio.primary.hdmi 1`,
     `setprop hal.audio.out.hdmi ${pcm}`,
     `setprop hal.audio.out ${pcm}`,
     `setprop hal.audio.out.hdmi.format ${bitDepthProp}`,
-    `alsa_amixer -c ${c} set IEC958 on && alsa_amixer -c ${c} set 'IEC958',1 on && alsa_ctl store`,
+    `# 3) Destravamento Bitstream IEC958 na placa AMD Radeon + Formatos Android 14`,
+    `for idx in 0 1 2 3 4 5; do alsa_amixer -c ${c} set 'IEC958',$idx on; done && alsa_ctl store`,
     `settings put global encoded_surround_output ${modeValue}`,
     `settings put global encoded_surround_output_enabled_formats "${encodingsCsv}"`,
-    `killall audioserver`,
+    `stop vendor.audio-hal && start vendor.audio-hal && killall audioserver`,
   ].join('\n');
 
   return { modeValue, encodingsCsv, rootScript };

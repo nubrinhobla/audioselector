@@ -13,7 +13,8 @@
         android:name="android.hardware.audio.output"
         android:required="true" />
 
-    <!-- Controle de áudio, persistência no boot e configurações globais -->
+    <!-- Controle de áudio, persistência no boot, ponte ADB local (127.0.0.1:5555) e configurações globais -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission

@@ -24,14 +24,15 @@ describe('audioEngineLogic — Nexus Player 14 (LineageOS 21.0 x86_64)', () => {
     expect(enabledIds).toEqual(['pcm_2_0']);
   });
 
-  it('gera script Root (su) com setprop hal.audio.out.hdmi, IEC958 e killall audioserver', () => {
-    const nvidiaNode = ALSA_GPU_NODE_PRESETS.find((n) => n.pcmNodeName === 'pcmC1D3p')!;
-    const statuses = evaluateFormatStatuses('force_all', nvidiaNode, new Set());
-    const script = buildNexusPlayer14RootScript('force_all', nvidiaNode, 0, statuses);
+  it('gera script Dual-HAL (persist.audio.hdmi.* + hal.audio.out.hdmi + IEC958 + vendor.audio-hal)', () => {
+    const amdNode = ALSA_GPU_NODE_PRESETS.find((n) => n.pcmNodeName === 'pcmC1D7p')!;
+    const statuses = evaluateFormatStatuses('force_all', amdNode, new Set());
+    const script = buildNexusPlayer14RootScript('force_all', amdNode, 0, statuses);
 
     expect(script.modeValue).toBe(2);
-    expect(script.rootScript).toContain('setprop hal.audio.out.hdmi pcmC1D3p');
-    expect(script.rootScript).toContain('alsa_amixer -c 1 set IEC958 on');
-    expect(script.rootScript).toContain('killall audioserver');
+    expect(script.rootScript).toContain('setprop persist.audio.hdmi.card HDMI');
+    expect(script.rootScript).toContain('setprop persist.audio.hdmi.device 7');
+    expect(script.rootScript).toContain('setprop persist.audio.hdmi.multichannel true');
+    expect(script.rootScript).toContain('setprop hal.audio.out.hdmi pcmC1D7p');
   });
 });

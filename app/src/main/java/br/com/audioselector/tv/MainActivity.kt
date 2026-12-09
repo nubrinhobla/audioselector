@@ -35,9 +35,21 @@ class MainActivity : ComponentActivity() {
                 onSelectPolicy = viewModel::selectPolicy,
                 onToggleFormat = viewModel::toggleFormat,
                 onTestChannel = viewModel::runChannelToneTest,
+                onOpenDeveloperSettings = ::openDeveloperSettings,
                 onOpenSystemSoundSettings = ::openTvSoundSettings,
                 onRefresh = viewModel::refreshSystemAudioState,
             )
+        }
+    }
+
+    private fun openDeveloperSettings() {
+        val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            startActivity(devIntent)
+        }.onFailure {
+            startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
         }
     }
 

@@ -1,25 +1,42 @@
 package br.com.audioselector.tv.domain.model
 
 /**
- * Nó PCM ALSA real detectado em `/proc/asound/pcm` e `/dev/snd/pcmC*D*p` no Kernel Linux 6.x (x86_64).
- * Exemplo em GPUs Intel/AMD/NVIDIA: `pcmC0D3p`, `pcmC0D7p`, `pcmC1D3p`, `pcmC1D8p`.
+ * Representa o método real de privilégio encontrado no Nexus Player 14 (LineageOS 21.0 x86_64).
+ */
+enum class RootAccessBackend(val labelPtBr: String) {
+    SU_BINARY("Binário Root Direto (su)"),
+    LOCAL_ADB_ROOT("ADB Root Local (127.0.0.1:5555)"),
+    WRITE_SECURE_SETTINGS("Permissão Sistema (WRITE_SECURE_SETTINGS)"),
+    UNPRIVILEGED("Apenas Leitura (/proc/asound) — Ative Root nas Opções do Desenvolvedor");
+
+    val canExecuteRootShell: Boolean
+        get() = this == SU_BINARY || this == LOCAL_ADB_ROOT
+}
+
+/**
+ * Nó PCM ALSA real detectado em `/proc/asound/pcm` e `/proc/asound/cards` no Kernel Linux 6.x (x86_64).
+ * Em placas AMD Radeon / Ryzen Vega (`amdgpu`), os pinos HDMI/DP aparecem tipicamente como:
+ * `pcmC1D3p` (HDMI 0), `pcmC1D7p` (HDMI 1), `pcmC1D8p` (HDMI 2), `pcmC1D9p` (HDMI 3),
+ * com `cardId = "HDMI"` ou `"Generic"` (`HDA-ATI - HDA ATI HDMI` / `HD-Audio Generic`).
  */
 data class AlsaHdmiNode(
-    val pcmNodeName: String,         // ex: "pcmC0D3p"
-    val cardNumber: Int,             // ex: 0
-    val deviceNumber: Int,           // ex: 3
-    val cardId: String,              // ex: "HDMI", "PCH", "NVidia"
-    val deviceTitle: String,         // ex: "HDMI 0 / DisplayPort"
-    val monitorName: String?,        // lido de /proc/asound/cardX/eld#Y.Z (ex: "LG TV SSCR2" ou "AVR-X2800H")
-    val eldConnected: Boolean,       // bit monitor_present=1 e eld_valid=1 no driver DRM/ALSA
-    val eldMaxChannels: Int,         // máximo de canais LPCM no ELD (2, 6 ou 8)
+    val pcmNodeName: String,              // ex: "pcmC1D3p", "pcmC1D7p"
+    val cardNumber: Int,                  // ex: 1
+    val deviceNumber: Int,                // ex: 3, 7, 8, 9
+    val cardId: String,                   // ex: "HDMI", "Generic", "PCH", "NVidia"
+    val cardDriverDescription: String,    // ex: "HDA-ATI - HDA ATI HDMI"
+    val deviceTitle: String,              // ex: "HDMI 0", "HDMI 1"
+    val monitorName: String?,             // lido de /proc/asound/cardX/eld#Y.Z
+    val eldConnected: Boolean,            // monitor_present=1 e eld_valid=1 (ou Jack=on)
+    val eldMaxChannels: Int,              // 2, 6 ou 8 canais
     val eldSupportedCodecs: List<String>, // ex: ["LPCM", "AC-3", "E-AC-3", "TrueHD", "DTS-HD"]
-    val isIgnoredIntelHdmiBug: Boolean,   // true quando info->id contém "IntelHDMI" (bug conhecido do audio_hw.c)
-    val isCurrentlyRoutedInHal: Boolean,  // true se getprop hal.audio.out.hdmi / hal.audio.out aponta para este nó
+    val isAmdGpuHdmi: Boolean,            // true se HDA-ATI / HD-Audio Generic / amdgpu
+    val isIgnoredIntelHdmiBug: Boolean,   // true se info->id contém "IntelHDMI"
+    val isCurrentlyRoutedInHal: Boolean,  // true se ativo em hal.audio.out.hdmi OU persist.audio.hdmi.*
 )
 
 /**
- * Formato de amostra PCM aceito pelo `get_format_from_prop` do `audio_hw.c` (LineageOS 21 x86_64).
+ * Formato de amostra PCM aceito pelo `audio_hw.c` (`hal.audio.out.hdmi.format`).
  */
 enum class HalPcmBitDepth(
     val propValue: Int,
@@ -27,19 +44,19 @@ enum class HalPcmBitDepth(
     val descriptionPtBr: String,
 ) {
     S16_LE(
-        propValue = 0, // PCM_FORMAT_S16_LE no tinyalsa
-        labelPtBr = "16-bit (S16_LE — Padrão Compatível + Bitstream IEC61937)",
-        descriptionPtBr = "Obrigatório para encapsulamento Bitstream HDMI (AC-3, E-AC-3 Atmos, DTS) e máxima compatibilidade."
+        propValue = 0,
+        labelPtBr = "16-bit (S16_LE — Bitstream HDMI IEC61937 + Compatibilidade Total)",
+        descriptionPtBr = "Padrão exigido para Bitstream AC-3, E-AC-3, Dolby Atmos, TrueHD e DTS-HD na saída HDMI da AMD Radeon."
     ),
     S32_LE(
-        propValue = 1, // PCM_FORMAT_S32_LE no tinyalsa
-        labelPtBr = "32-bit (S32_LE — Alta Resolução LPCM GPU/SOF)",
-        descriptionPtBr = "Recomendado para GPUs AMD/Intel SOF modernas que exigem alinhamento 32-bit em LPCM multicanal."
+        propValue = 1,
+        labelPtBr = "32-bit (S32_LE — LPCM Alta Resolução AMD/SOF)",
+        descriptionPtBr = "Alinhamento 32-bit para LPCM multicanal puro decodificado pelo FFmpeg 7.1."
     );
 }
 
 /**
- * Estado da pilha de decodificadores do Nexus Player 14 (FFmpeg 7.1 C2 vs OMX BRTDTV).
+ * Pilha de decodificadores do Nexus Player 14 (FFmpeg 7.1 C2 vs OMX BRTDTV).
  */
 enum class CodecStackMode(
     val id: String,
@@ -48,37 +65,44 @@ enum class CodecStackMode(
 ) {
     PASSTHROUGH_FIRST(
         id = "passthrough_first",
-        titlePtBr = "Prioridade Bitstream HDMI (RAW para TV / Soundbar / Receiver)",
-        descriptionPtBr = "Envia AC-3, E-AC-3, Dolby Atmos, TrueHD e DTS-HD direto pelo cabo HDMI da GPU via IEC958 sem decodificar antes."
+        titlePtBr = "Prioridade Bitstream HDMI (RAW via Placa AMD Radeon)",
+        descriptionPtBr = "Envia AC-3, E-AC-3, Dolby Atmos, TrueHD e DTS-HD direto pelo HDMI da placa AMD via IEC958."
     ),
     FFMPEG_MULTICHANNEL_LPCM(
         id = "ffmpeg_lpcm_71",
-        titlePtBr = "Decodificação FFmpeg 7.1 C2/OMX -> LPCM Multicanal (8 Canais)",
-        descriptionPtBr = "Usa o decoder c2.ffmpeg / OMX.ffmpeg (até 8 canais 192kHz) da ISO BRTDTV para entregar LPCM 5.1/7.1 limpo via HDMI."
+        titlePtBr = "Decodificação FFmpeg 7.1 C2/OMX -> LPCM Multicanal (5.1 / 7.1)",
+        descriptionPtBr = "Ativa persist.audio.hdmi.multichannel=true e usa c2.ffmpeg (8ch) para entregar LPCM multicanal limpo."
     ),
     HYBRID_AUTO(
         id = "hybrid_auto",
-        titlePtBr = "Híbrido Inteligente (Bitstream suportado no ELD + FFmpeg LPCM no restante)",
-        descriptionPtBr = "Lê o ELD real da placa de vídeo: faz Bitstream nos codecs que sua TV/Receiver aceita e usa FFmpeg 8ch nos demais."
+        titlePtBr = "Híbrido Completo (Bitstream IEC958 + Multicanal LPCM AMD)",
+        descriptionPtBr = "Ativa AMBOS os HALs (audio.primary.x86 + audio.hdmi.x86) para funcionar em Kodi, Stremio, SmartTube e apps nativos."
     );
 }
 
 /**
- * Diagnóstico completo de baixo nível do Nexus Player 14 (LineageOS 21.0 x86_64).
+ * Diagnóstico completo e transparente do Nexus Player 14 (LineageOS 21.0 x86_64).
  */
 data class NexusPlayer14Diagnostics(
+    val rootBackend: RootAccessBackend,
     val hasRootAccess: Boolean,
+    val suDiagnosticDetail: String,
     val kernelVersion: String,
     val buildFingerprint: String,
     val gpuDriver: String,
     val audioHalPrimary: String,
     val propHalAudioOut: String,
     val propHalAudioOutHdmi: String,
+    val propPersistHdmiCard: String,
+    val propPersistHdmiDevice: String,
+    val propPersistHdmiMultichannel: Boolean,
     val propHalAudioPrimaryHdmi: Boolean,
     val propHalAudioHdmiFormat: Int,
     val ffmpegC2Detected: Boolean,
     val brtdtvOmxDetected: Boolean,
     val iec958Unmuted: Boolean,
     val persistOnBootEnabled: Boolean,
+    val rawAsoundCardsSummary: String,
     val alsaHdmiNodes: List<AlsaHdmiNode>,
+    val lastExecutionLog: String,
 )
