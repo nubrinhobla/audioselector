@@ -1,0 +1,488 @@
+package br.com.audioselector.tv.data
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import br.com.audioselector.tv.domain.model.AlsaHdmiNode
+import br.com.audioselector.tv.domain.model.AudioFormatStatus
+import br.com.audioselector.tv.domain.model.AudioOutputSink
+import br.com.audioselector.tv.domain.model.CodecStackMode
+import br.com.audioselector.tv.domain.model.HalPcmBitDepth
+import br.com.audioselector.tv.domain.model.NexusPlayer14Diagnostics
+import br.com.audioselector.tv.domain.model.PassthroughPolicy
+import br.com.audioselector.tv.domain.model.SpeakerChannel
+import br.com.audioselector.tv.domain.model.SurroundFormatSpec
+import br.com.audioselector.tv.domain.repository.TvAudioEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Motor principal de áudio calibrado especificamente para:
+ * **Nexus Player 14 Android TV (LineageOS 21.0 x86_64 por @hmtheboy154 / BRTDTV)**
+ * - Kernels Linux 6.1 / 6.7 / 6.9 / 6.12
+ * - MESA 3D 26.0.3 (Intel i915/xe, AMD amdgpu/radeon, NVIDIA)
+ * - Codecs C2 FFmpeg 7.1 (até 8ch 192kHz) + OMX BRTDTV
+ * - Root (`su`) integrado para controle ALSA (`/proc/asound`, `hal.audio.out.hdmi`, `IEC958`).
+ */
+class AndroidTvAudioEngine(
+    private val context: Context,
+    private val rootController: RootX86AudioController = RootX86AudioController(),
+) : TvAudioEngine {
+
+    private val audioManager: AudioManager =
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun hasWriteSecureSettingsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.WRITE_SECURE_SETTINGS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun getNexusPlayerDiagnostics(): NexusPlayer14Diagnostics {
+        val hasRoot = rootController.checkSuAvailable()
+        val kernel = System.getProperty("os.version") ?: "Linux 6.x x86_64"
+        val propOut = rootController.readSystemProperty("hal.audio.out", "")
+        val propHdmi = rootController.readSystemProperty("hal.audio.out.hdmi", "")
+        val propPrimaryHdmi = rootController.readSystemProperty("hal.audio.primary.hdmi", "0") == "1" ||
+            rootController.readSystemProperty("hal.audio.primary.hdmi", "false").equals("true", ignoreCase = true)
+        val propFormat = rootController.readSystemProperty("hal.audio.out.hdmi.format", "0").toIntOrNull() ?: 0
+        val audioHal = rootController.readSystemProperty("ro.hardware.audio.primary", "x86")
+        val (hasFfmpegC2, hasOmx) = rootController.detectCodecStack()
+
+        val alsaNodes = if (hasRoot) {
+            rootController.scanAlsaHdmiNodes(propOut, propHdmi)
+        } else {
+            emptyList()
+        }
+
+        val activeCard = alsaNodes.firstOrNull { it.isCurrentlyRoutedInHal }?.cardNumber
+            ?: alsaNodes.firstOrNull()?.cardNumber ?: 0
+        val iecUnmuted = if (hasRoot) rootController.checkIec958Unmuted(activeCard) else false
+
+        return NexusPlayer14Diagnostics(
+            hasRootAccess = hasRoot,
+            kernelVersion = kernel,
+            buildFingerprint = Build.DISPLAY ?: "LineageOS 21.0 x86_64 TV",
+            gpuDriver = if (hasRoot) rootController.detectGpuDriver() else "MESA 3D 26.0.3",
+            audioHalPrimary = audioHal,
+            propHalAudioOut = propOut.ifEmpty { "(automático / padrão)" },
+            propHalAudioOutHdmi = propHdmi.ifEmpty { "(não fixado — sujeito ao bug IntelHDMI)" },
+            propHalAudioPrimaryHdmi = propPrimaryHdmi,
+            propHalAudioHdmiFormat = propFormat,
+            ffmpegC2Detected = hasFfmpegC2,
+            brtdtvOmxDetected = hasOmx,
+            iec958Unmuted = iecUnmuted,
+            persistOnBootEnabled = prefs.getBoolean(KEY_PERSIST_ON_BOOT, true),
+            alsaHdmiNodes = alsaNodes,
+        )
+    }
+
+    override fun getSelectedCodecStackMode(): CodecStackMode {
+        val saved = prefs.getString(KEY_CODEC_STACK_MODE, CodecStackMode.PASSTHROUGH_FIRST.id)
+        return CodecStackMode.entries.find { it.id == saved } ?: CodecStackMode.PASSTHROUGH_FIRST
+    }
+
+    override fun setCodecStackMode(mode: CodecStackMode) {
+        prefs.edit().putString(KEY_CODEC_STACK_MODE, mode.id).apply()
+    }
+
+    override fun setPersistOnBoot(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PERSIST_ON_BOOT, enabled).apply()
+    }
+
+    override fun getConnectedSinks(): List<AudioOutputSink> {
+        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return devices.map { device ->
+            AudioOutputSink(
+                deviceId = device.id,
+                name = device.productName?.toString()?.takeIf { it.isNotBlank() }
+                    ?: mapDeviceTypeLabel(device.type),
+                connectionType = mapDeviceTypeLabel(device.type),
+                maxChannels = device.channelCounts.maxOrNull() ?: 8,
+                sampleRatesHz = device.sampleRates.sorted().ifEmpty { listOf(44100, 48000, 96000, 192000) },
+                supportedEncodings = device.encodings.toSet(),
+                isActiveOutput = isPreferredHdmiOrArcDevice(device.type),
+            )
+        }.sortedByDescending { it.isActiveOutput }
+    }
+
+    override fun getCurrentPolicy(): PassthroughPolicy {
+        val savedId = prefs.getString(KEY_POLICY_ID, null)
+        if (savedId != null) {
+            PassthroughPolicy.entries.find { it.id == savedId }?.let { return it }
+        }
+
+        val systemMode = runCatching {
+            Settings.Global.getInt(context.contentResolver, SETTING_ENCODED_SURROUND_OUTPUT, 0)
+        }.getOrDefault(0)
+
+        return PassthroughPolicy.entries.find { it.globalSettingValue == systemMode }
+            ?: PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS
+    }
+
+    override fun getFormatStatuses(policy: PassthroughPolicy): List<AudioFormatStatus> {
+        val sinks = getConnectedSinks()
+        val allSinkEncodings = sinks.flatMap { it.supportedEncodings }.toSet()
+        val maxSinkChannels = sinks.maxOfOrNull { it.maxChannels } ?: 8
+        val manualOverrides = getManualEnabledSet()
+
+        return SurroundFormatSpec.entries.map { spec ->
+            val reportedByHdmi = when (spec) {
+                SurroundFormatSpec.PCM_2_0 -> true
+                SurroundFormatSpec.PCM_2_1 -> maxSinkChannels >= 3
+                SurroundFormatSpec.PCM_5_1 -> maxSinkChannels >= 6
+                SurroundFormatSpec.PCM_7_1 -> maxSinkChannels >= 8
+                else -> allSinkEncodings.contains(spec.androidEncoding)
+            }
+
+            val directSupported = queryDirectPlaybackSupport(spec)
+
+            val enabledInSystem = when (policy) {
+                PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS -> true
+                PassthroughPolicy.AUTO_HDMI_EDID -> reportedByHdmi || directSupported
+                PassthroughPolicy.STEREO_PCM_ONLY -> spec == SurroundFormatSpec.PCM_2_0
+                PassthroughPolicy.MANUAL_SELECTION -> manualOverrides.contains(spec.id)
+            }
+
+            AudioFormatStatus(
+                spec = spec,
+                reportedByHdmiSink = reportedByHdmi,
+                enabledInSystem = enabledInSystem,
+                directPlaybackSupported = directSupported,
+            )
+        }
+    }
+
+    override fun applyPolicy(policy: PassthroughPolicy): Boolean {
+        prefs.edit().putString(KEY_POLICY_ID, policy.id).apply()
+
+        if (policy == PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS) {
+            val allIds = SurroundFormatSpec.entries.map { it.id }.toSet()
+            prefs.edit().putStringSet(KEY_MANUAL_FORMATS, allIds).apply()
+        }
+
+        return writeAndroid14SurroundSettings(policy)
+    }
+
+    override fun setFormatEnabled(spec: SurroundFormatSpec, enabled: Boolean): Boolean {
+        val current = getManualEnabledSet().toMutableSet()
+        if (enabled) current.add(spec.id) else current.remove(spec.id)
+        current.add(SurroundFormatSpec.PCM_2_0.id)
+
+        prefs.edit()
+            .putString(KEY_POLICY_ID, PassthroughPolicy.MANUAL_SELECTION.id)
+            .putStringSet(KEY_MANUAL_FORMATS, current)
+            .apply()
+
+        setAndroid14SurroundFormat(spec.androidEncoding, enabled)
+        return writeAndroid14SurroundSettings(PassthroughPolicy.MANUAL_SELECTION)
+    }
+
+    override fun enableAllSourceFormats(): Boolean {
+        val allIds = SurroundFormatSpec.entries.map { it.id }.toSet()
+        prefs.edit()
+            .putString(KEY_POLICY_ID, PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS.id)
+            .putStringSet(KEY_MANUAL_FORMATS, allIds)
+            .apply()
+
+        SurroundFormatSpec.entries.forEach { spec ->
+            setAndroid14SurroundFormat(spec.androidEncoding, true)
+        }
+
+        return writeAndroid14SurroundSettings(PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS)
+    }
+
+    override suspend fun routeGpuAlsaHdmiNode(
+        node: AlsaHdmiNode,
+        bitDepth: HalPcmBitDepth,
+        restartAudioServer: Boolean,
+    ): Boolean {
+        prefs.edit()
+            .putString(KEY_SAVED_ALSA_PCM_NODE, node.pcmNodeName)
+            .putInt(KEY_SAVED_ALSA_CARD, node.cardNumber)
+            .putInt(KEY_SAVED_ALSA_BIT_DEPTH, bitDepth.propValue)
+            .putString(KEY_POLICY_ID, PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS.id)
+            .apply()
+
+        val allEncodingsCsv = SurroundFormatSpec.entries
+            .map { it.androidEncoding }
+            .distinct()
+            .joinToString(",")
+
+        return rootController.activateGpuHdmiFullFormats(
+            packageName = context.packageName,
+            pcmNodeName = node.pcmNodeName,
+            cardNumber = node.cardNumber,
+            bitDepth = bitDepth,
+            enabledEncodingIdsCsv = allEncodingsCsv,
+            restartAudioServer = restartAudioServer,
+        )
+    }
+
+    /**
+     * Chamado pelo `AlsaHdmiBootReceiver` no `BOOT_COMPLETED` do Nexus Player 14.
+     */
+    suspend fun reapplySavedX86HdmiConfigOnBoot() {
+        if (!prefs.getBoolean(KEY_PERSIST_ON_BOOT, true)) return
+        val savedPcm = prefs.getString(KEY_SAVED_ALSA_PCM_NODE, null) ?: return
+        val savedCard = prefs.getInt(KEY_SAVED_ALSA_CARD, 0)
+        val savedBitDepthVal = prefs.getInt(KEY_SAVED_ALSA_BIT_DEPTH, HalPcmBitDepth.S16_LE.propValue)
+        val bitDepth = HalPcmBitDepth.entries.find { it.propValue == savedBitDepthVal }
+            ?: HalPcmBitDepth.S16_LE
+
+        val enabledCsv = getManualEnabledSet()
+            .mapNotNull { id -> SurroundFormatSpec.entries.find { it.id == id }?.androidEncoding }
+            .distinct()
+            .joinToString(",")
+
+        rootController.activateGpuHdmiFullFormats(
+            packageName = context.packageName,
+            pcmNodeName = savedPcm,
+            cardNumber = savedCard,
+            bitDepth = bitDepth,
+            enabledEncodingIdsCsv = enabledCsv,
+            restartAudioServer = true,
+        )
+    }
+
+    override suspend fun playChannelTestTone(channel: SpeakerChannel, durationMs: Long) {
+        withContext(Dispatchers.IO) {
+            val sampleRate = 48_000
+            val channelConfig = AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
+            val totalChannels = 8
+            val targetChannelIndex = mapSpeakerToChannelIndex(channel)
+
+            val totalFrames = ((sampleRate * durationMs) / 1000L).toInt()
+            val pcmBuffer = ShortArray(totalFrames * totalChannels)
+
+            val angularFreq = 2.0 * PI * channel.testFrequencyHz / sampleRate
+            for (frame in 0 until totalFrames) {
+                val envelope = when {
+                    frame < 1200 -> frame / 1200.0
+                    frame > totalFrames - 1200 -> (totalFrames - frame) / 1200.0
+                    else -> 1.0
+                }
+                val sample = (sin(frame * angularFreq) * Short.MAX_VALUE * 0.45 * envelope)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+
+                pcmBuffer[frame * totalChannels + targetChannelIndex] = sample
+            }
+
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build()
+
+            val audioFormat = AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(channelConfig)
+                .build()
+
+            val minBufBytes = AudioTrack.getMinBufferSize(
+                sampleRate,
+                channelConfig,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(pcmBuffer.size * 2)
+
+            // Fallback automático para Estéreo 2.0 se o HAL primário x86 estiver aberto em 2ch
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(audioAttributes)
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(minBufBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            }.getOrElse {
+                buildStereoFallbackTrack(audioAttributes, sampleRate, totalFrames, channel)
+            }
+
+            try {
+                if (track.channelCount == 8) {
+                    track.write(pcmBuffer, 0, pcmBuffer.size)
+                }
+                track.play()
+                kotlinx.coroutines.delay(durationMs + 80L)
+            } finally {
+                runCatching {
+                    track.stop()
+                    track.release()
+                }
+            }
+        }
+    }
+
+    private fun buildStereoFallbackTrack(
+        attrs: AudioAttributes,
+        sampleRate: Int,
+        totalFrames: Int,
+        channel: SpeakerChannel,
+    ): AudioTrack {
+        val stereoBuffer = ShortArray(totalFrames * 2)
+        val angularFreq = 2.0 * PI * channel.testFrequencyHz / sampleRate
+        val leftGain = if (channel.id.endsWith("r") && channel != SpeakerChannel.FRONT_CENTER) 0.15 else 1.0
+        val rightGain = if (channel.id.endsWith("l")) 0.15 else 1.0
+
+        for (frame in 0 until totalFrames) {
+            val env = when {
+                frame < 1200 -> frame / 1200.0
+                frame > totalFrames - 1200 -> (totalFrames - frame) / 1200.0
+                else -> 1.0
+            }
+            val base = sin(frame * angularFreq) * Short.MAX_VALUE * 0.42 * env
+            stereoBuffer[frame * 2] = (base * leftGain).toInt().toShort()
+            stereoBuffer[frame * 2 + 1] = (base * rightGain).toInt().toShort()
+        }
+
+        val format = AudioFormat.Builder()
+            .setSampleRate(sampleRate)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+            .build()
+
+        return AudioTrack.Builder()
+            .setAudioAttributes(attrs)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(stereoBuffer.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+            .also { it.write(stereoBuffer, 0, stereoBuffer.size) }
+    }
+
+    private fun queryDirectPlaybackSupport(spec: SurroundFormatSpec): Boolean {
+        return runCatching {
+            val channelMask = when (spec.channelCount) {
+                2 -> AudioFormat.CHANNEL_OUT_STEREO
+                3 -> AudioFormat.CHANNEL_OUT_STEREO or AudioFormat.CHANNEL_OUT_LOW_FREQUENCY
+                6 -> AudioFormat.CHANNEL_OUT_5POINT1
+                else -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
+            }
+            val format = AudioFormat.Builder()
+                .setEncoding(spec.androidEncoding)
+                .setSampleRate(48_000)
+                .setChannelMask(channelMask)
+                .build()
+
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build()
+
+            // Android 14 (API 34) nativo no Nexus Player 14
+            AudioManager.getDirectPlaybackSupport(format, attrs) !=
+                AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
+        }.getOrDefault(spec == SurroundFormatSpec.PCM_2_0)
+    }
+
+    private fun writeAndroid14SurroundSettings(policy: PassthroughPolicy): Boolean {
+        val enabledEncodingsCsv = getManualEnabledSet()
+            .mapNotNull { id -> SurroundFormatSpec.entries.find { it.id == id }?.androidEncoding }
+            .distinct()
+            .joinToString(",")
+
+        // Se ainda não tiver WRITE_SECURE_SETTINGS, usa Root (`su`) do Nexus Player 14 para auto-conceder!
+        if (!hasWriteSecureSettingsPermission() && rootController.checkSuAvailable()) {
+            val activeCard = prefs.getInt(KEY_SAVED_ALSA_CARD, 0)
+            val activePcm = prefs.getString(KEY_SAVED_ALSA_PCM_NODE, "pcmC0D3p") ?: "pcmC0D3p"
+            kotlinx.coroutines.runBlocking {
+                rootController.activateGpuHdmiFullFormats(
+                    packageName = context.packageName,
+                    pcmNodeName = activePcm,
+                    cardNumber = activeCard,
+                    bitDepth = HalPcmBitDepth.S16_LE,
+                    enabledEncodingIdsCsv = enabledEncodingsCsv,
+                    restartAudioServer = false,
+                )
+            }
+        }
+
+        if (!hasWriteSecureSettingsPermission()) return false
+
+        return runCatching {
+            Settings.Global.putInt(
+                context.contentResolver,
+                SETTING_ENCODED_SURROUND_OUTPUT,
+                policy.globalSettingValue
+            )
+            Settings.Global.putString(
+                context.contentResolver,
+                SETTING_ENCODED_SURROUND_ENABLED_FORMATS,
+                enabledEncodingsCsv
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun setAndroid14SurroundFormat(encoding: Int, enabled: Boolean) {
+        runCatching {
+            val method = AudioManager::class.java.getMethod(
+                "setSurroundFormatEnabled",
+                Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType
+            )
+            method.invoke(audioManager, encoding, enabled)
+        }
+    }
+
+    private fun getManualEnabledSet(): Set<String> {
+        return prefs.getStringSet(KEY_MANUAL_FORMATS, null)
+            ?: SurroundFormatSpec.entries.map { it.id }.toSet()
+    }
+
+    private fun mapSpeakerToChannelIndex(channel: SpeakerChannel): Int = when (channel) {
+        SpeakerChannel.FRONT_LEFT, SpeakerChannel.TOP_FRONT_LEFT -> 0
+        SpeakerChannel.FRONT_RIGHT, SpeakerChannel.TOP_FRONT_RIGHT -> 1
+        SpeakerChannel.FRONT_CENTER -> 2
+        SpeakerChannel.LOW_FREQUENCY -> 3
+        SpeakerChannel.BACK_LEFT, SpeakerChannel.TOP_BACK_LEFT -> 4
+        SpeakerChannel.BACK_RIGHT, SpeakerChannel.TOP_BACK_RIGHT -> 5
+        SpeakerChannel.SIDE_LEFT -> 6
+        SpeakerChannel.SIDE_RIGHT -> 7
+    }
+
+    private fun isPreferredHdmiOrArcDevice(type: Int): Boolean {
+        return type == AudioDeviceInfo.TYPE_HDMI ||
+            type == AudioDeviceInfo.TYPE_HDMI_ARC ||
+            type == AudioDeviceInfo.TYPE_HDMI_EARC ||
+            type == AudioDeviceInfo.TYPE_LINE_DIGITAL
+    }
+
+    private fun mapDeviceTypeLabel(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI Placa de Vídeo (x86_64)"
+        AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC"
+        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC (Alta Banda)"
+        AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> "HDMI/ALSA Line Digital"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth A2DP"
+        AudioDeviceInfo.TYPE_USB_AUDIO, AudioDeviceInfo.TYPE_USB_DEVICE -> "DAC USB"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "ALSA Primary Output (hal.audio.out)"
+        else -> "Saída ALSA ($type)"
+    }
+
+    companion object {
+        private const val PREFS_NAME = "audioselector_np14_x86_prefs"
+        private const val KEY_POLICY_ID = "selected_policy_id"
+        private const val KEY_MANUAL_FORMATS = "manual_enabled_formats"
+        private const val KEY_CODEC_STACK_MODE = "codec_stack_mode"
+        private const val KEY_PERSIST_ON_BOOT = "persist_alsa_hdmi_on_boot"
+        private const val KEY_SAVED_ALSA_PCM_NODE = "saved_alsa_pcm_node"
+        private const val KEY_SAVED_ALSA_CARD = "saved_alsa_card"
+        private const val KEY_SAVED_ALSA_BIT_DEPTH = "saved_alsa_bit_depth"
+
+        private const val SETTING_ENCODED_SURROUND_OUTPUT = "encoded_surround_output"
+        private const val SETTING_ENCODED_SURROUND_ENABLED_FORMATS = "encoded_surround_output_enabled_formats"
+    }
+}

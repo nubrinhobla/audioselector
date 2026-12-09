@@ -1,0 +1,98 @@
+name: Android TV APK Build & Release (Nexus Player 14 x86_64)
+
+on:
+  push:
+    branches: [ "main", "arena/**" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android-build-and-unit-test:
+    name: Build APK x86_64 & Unit Tests (Android 14 API 34)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK 35
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK Licenses & Install Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Run Unit Tests & Assemble APKs (Debug + Release Signed)
+        run: |
+          gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
+          mkdir -p dist-apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-NP14-x86_64-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-NP14-x86_64-release.apk
+          ls -lh dist-apk/
+
+      - name: Upload Android TV APKs Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AudioSelectorTV-NP14-x86_64-APK
+          path: dist-apk/*.apk
+
+      - name: Publish GitHub Release with Direct APK Download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.0-np14
+          name: "AudioSelector TV v2.0.0 — Nexus Player 14 (LineageOS 21.0 x86_64)"
+          body: |
+            ### APK Pronto para Instalar no Nexus Player 14 Android TV (`x86_64`)
+            - **Foco:** LineageOS 21.0-x86_64_tv (@hmtheboy154 / BRTDTV — Android 14 API 34)
+            - **Kernels suportados:** 6.1.112, 6.7.10, 6.9.9, 6.12.30
+            - **Recursos:**
+              - Detecção e roteamento via Root (`su`) das portas HDMI ALSA da placa de vídeo (`/dev/snd/pcmC*D*p` -> `hal.audio.out.hdmi`), com bypass automático do filtro `IntelHDMI`;
+              - Destravamento automático de `IEC958` para Bitstream e ativação de todos os formatos da fonte (`2.0`, `2.1`, `5.1`, `7.1`, `Dolby Digital`, `Dolby Digital Plus`, `Dolby Atmos`, `TrueHD`, `Dolby MAT`, `DTS`, `DTS-HD / DTS:X`);
+              - Reaplicação automática no Boot do PC (`AlsaHdmiBootReceiver`);
+              - Gerador acústico de canais 48kHz integrado.
+          draft: false
+          prerelease: false
+          files: dist-apk/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  tv-simulator-test:
+    name: Web TV Simulator Build & Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tv-simulator
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: tv-simulator/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, Unit Tests & Production Build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
