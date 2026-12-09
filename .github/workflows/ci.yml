@@ -19,18 +19,21 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK 35
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK Licenses & Install Build Tools
+      - name: Configure Android SDK (Pre-installed on ubuntu-latest)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+          SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager | head -n 1)
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -39,7 +42,7 @@ jobs:
 
       - name: Run Unit Tests & Assemble APKs (Debug + Release Signed)
         run: |
-          gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
+          gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace --info
           mkdir -p dist-apk
           cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-NP14-x86_64-debug.apk
           cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-NP14-x86_64-release.apk
@@ -52,24 +55,17 @@ jobs:
           path: dist-apk/*.apk
 
       - name: Publish GitHub Release with Direct APK Download
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v2.0.0-np14
-          name: "AudioSelector TV v2.0.0 — Nexus Player 14 (LineageOS 21.0 x86_64)"
-          body: |
-            ### APK Pronto para Instalar no Nexus Player 14 Android TV (`x86_64`)
-            - **Foco:** LineageOS 21.0-x86_64_tv (@hmtheboy154 / BRTDTV — Android 14 API 34)
-            - **Kernels suportados:** 6.1.112, 6.7.10, 6.9.9, 6.12.30
-            - **Recursos:**
-              - Detecção e roteamento via Root (`su`) das portas HDMI ALSA da placa de vídeo (`/dev/snd/pcmC*D*p` -> `hal.audio.out.hdmi`), com bypass automático do filtro `IntelHDMI`;
-              - Destravamento automático de `IEC958` para Bitstream e ativação de todos os formatos da fonte (`2.0`, `2.1`, `5.1`, `7.1`, `Dolby Digital`, `Dolby Digital Plus`, `Dolby Atmos`, `TrueHD`, `Dolby MAT`, `DTS`, `DTS-HD / DTS:X`);
-              - Reaplicação automática no Boot do PC (`AlsaHdmiBootReceiver`);
-              - Gerador acústico de canais 48kHz integrado.
-          draft: false
-          prerelease: false
-          files: dist-apk/*.apk
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v2.0.0-np14"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-apk/*.apk --clobber
+          else
+            gh release create "$TAG" dist-apk/*.apk \
+              --title "AudioSelector TV v2.0.0 — Nexus Player 14 (LineageOS 21.0 x86_64)" \
+              --notes "APK pronto para instalar no Nexus Player 14 Android TV (LineageOS 21.0 x86_64 por @hmtheboy154 / BRTDTV). Inclui ativação via Root (su) das portas HDMI ALSA da GPU (/dev/snd/pcmC*D*p), bypass IntelHDMI, destravamento IEC958 Bitstream e liberação de todos os formatos 2.0, 2.1, 5.1, 7.1, Dolby Atmos, TrueHD e DTS-HD."
+          fi
 
   tv-simulator-test:
     name: Web TV Simulator Build & Unit Tests
