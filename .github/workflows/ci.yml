@@ -41,25 +41,27 @@ jobs:
           gradle-version: "8.10.2"
 
       - name: Run Unit Tests & Assemble APKs (Debug + Release Signed)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
           if ! gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace > build.log 2>&1; then
-            mkdir -p dist-apk
-            cp build.log dist-apk/build-error.log
-            cat build.log
+            ERR_TEXT=$(grep -E "^e: |FAILURE:|What went wrong|Execution failed|Caused by:" -A 6 build.log | tail -c 60000)
+            if [ -z "$ERR_TEXT" ]; then
+              ERR_TEXT=$(tail -c 60000 build.log)
+            fi
+            if gh release view build-diag >/dev/null 2>&1; then
+              gh release edit build-diag --notes "$ERR_TEXT"
+            else
+              gh release create build-diag --prerelease --title "Build Diagnostic" --notes "$ERR_TEXT"
+            fi
             exit 1
           fi
+          gh release delete build-diag --yes --cleanup-tag >/dev/null 2>&1 || true
           mkdir -p dist-apk
           cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-NP14-x86_64-debug.apk
           cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-NP14-x86_64-release.apk
           ls -lh dist-apk/
-
-      - name: Upload Build Error Log on Failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-build-error-log
-          path: dist-apk/build-error.log
 
       - name: Upload Android TV APKs Artifact
         uses: actions/upload-artifact@v4

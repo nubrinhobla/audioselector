@@ -1,7 +1,5 @@
 package br.com.audioselector.tv.domain.model
 
-import android.media.AudioFormat
-
 /**
  * Representa todos os layouts de canais e codecs bitstream/surround suportados pelo Android TV (API 29+).
  */
@@ -18,7 +16,7 @@ enum class SurroundFormatSpec(
         id = "pcm_2_0",
         displayName = "PCM Linear Estéreo",
         channelBadge = "2.0",
-        androidEncoding = AudioFormat.ENCODING_PCM_16BIT,
+        androidEncoding = 2, // AudioFormat.ENCODING_PCM_16BIT
         channelCount = 2,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Áudio digital descomprimido em 2 canais (Esquerda e Direita). Compatível com 100% das TVs e Soundbars."
@@ -27,7 +25,7 @@ enum class SurroundFormatSpec(
         id = "pcm_2_1",
         displayName = "PCM Multicanal + Subwoofer",
         channelBadge = "2.1",
-        androidEncoding = AudioFormat.ENCODING_PCM_16BIT,
+        androidEncoding = 2, // AudioFormat.ENCODING_PCM_16BIT
         channelCount = 3,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Estéreo frontal dedicado com canal LFE (Subwoofer) isolado para graves profundos."
@@ -36,7 +34,7 @@ enum class SurroundFormatSpec(
         id = "pcm_5_1",
         displayName = "LPCM Multicanal 5.1",
         channelBadge = "5.1",
-        androidEncoding = AudioFormat.ENCODING_PCM_16BIT,
+        androidEncoding = 2, // AudioFormat.ENCODING_PCM_16BIT
         channelCount = 6,
         requiresEarCOrHdmi21 = true,
         descriptionPtBr = "6 canais PCM sem compressão (FL, FR, C, LFE, SL, SR). Exige HDMI direto no Receiver ou HDMI eARC."
@@ -45,7 +43,7 @@ enum class SurroundFormatSpec(
         id = "pcm_7_1",
         displayName = "LPCM Multicanal 7.1",
         channelBadge = "7.1",
-        androidEncoding = AudioFormat.ENCODING_PCM_16BIT,
+        androidEncoding = 2, // AudioFormat.ENCODING_PCM_16BIT
         channelCount = 8,
         requiresEarCOrHdmi21 = true,
         descriptionPtBr = "8 canais PCM sem perdas adicionando Surround Traseiro Esquerdo/Direito (BL, BR) via eARC/HDMI."
@@ -54,7 +52,7 @@ enum class SurroundFormatSpec(
         id = "ac3_5_1",
         displayName = "Dolby Digital (AC-3)",
         channelBadge = "5.1",
-        androidEncoding = AudioFormat.ENCODING_AC3,
+        androidEncoding = 5, // AudioFormat.ENCODING_AC3
         channelCount = 6,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Bitstream surround clássico 5.1 (até 640 kbps). Passa por HDMI ARC comum e cabo óptico SPDIF."
@@ -63,7 +61,7 @@ enum class SurroundFormatSpec(
         id = "eac3_7_1",
         displayName = "Dolby Digital Plus (E-AC-3)",
         channelBadge = "5.1 / 7.1",
-        androidEncoding = AudioFormat.ENCODING_E_AC3,
+        androidEncoding = 6, // AudioFormat.ENCODING_E_AC3
         channelCount = 8,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Padrão principal dos apps de streaming (Netflix, Prime Video, Disney+, Max) via HDMI ARC/eARC."
@@ -72,7 +70,7 @@ enum class SurroundFormatSpec(
         id = "eac3_joc_atmos",
         displayName = "Dolby Atmos (E-AC-3 JOC)",
         channelBadge = "Atmos",
-        androidEncoding = AudioFormat.ENCODING_E_AC3_JOC,
+        androidEncoding = 18, // AudioFormat.ENCODING_E_AC3_JOC
         channelCount = 10,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Áudio espacial baseado em objetos sobre Dolby Digital Plus. Compatível com apps de streaming via ARC/eARC."
@@ -81,7 +79,7 @@ enum class SurroundFormatSpec(
         id = "dolby_truehd_atmos",
         displayName = "Dolby TrueHD / Atmos Lossless",
         channelBadge = "7.1.4 Atmos",
-        androidEncoding = AudioFormat.ENCODING_DOLBY_TRUEHD,
+        androidEncoding = 14, // AudioFormat.ENCODING_DOLBY_TRUEHD
         channelCount = 12,
         requiresEarCOrHdmi21 = true,
         descriptionPtBr = "Áudio espacial sem perdas (Blu-ray Remux / Plex / Kodi). Exige HDMI direto ou HDMI eARC de alta banda."
@@ -90,7 +88,7 @@ enum class SurroundFormatSpec(
         id = "dolby_mat",
         displayName = "Dolby MAT 2.0/2.1 (Atmos PCM)",
         channelBadge = "MAT Atmos",
-        androidEncoding = AudioFormat.ENCODING_DOLBY_MAT,
+        androidEncoding = 24, // AudioFormat.ENCODING_DOLBY_MAT
         channelCount = 12,
         requiresEarCOrHdmi21 = true,
         descriptionPtBr = "Metadados Atmos encapsulados em PCM multicanal para baixa latência em Android TV e jogos."
@@ -99,7 +97,7 @@ enum class SurroundFormatSpec(
         id = "dts_5_1",
         displayName = "DTS Digital Surround",
         channelBadge = "5.1",
-        androidEncoding = AudioFormat.ENCODING_DTS,
+        androidEncoding = 7, // AudioFormat.ENCODING_DTS
         channelCount = 6,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Bitstream DTS 5.1 tradicional (até 1.5 Mbps) compatível com HDMI ARC, eARC e óptico."
@@ -108,7 +106,7 @@ enum class SurroundFormatSpec(
         id = "dts_hd_7_1",
         displayName = "DTS-HD Master Audio / DTS:X",
         channelBadge = "7.1 / DTS:X",
-        androidEncoding = AudioFormat.ENCODING_DTS_HD,
+        androidEncoding = 8, // AudioFormat.ENCODING_DTS_HD
         channelCount = 8,
         requiresEarCOrHdmi21 = true,
         descriptionPtBr = "Áudio multicanal sem perdas 7.1 e suporte à camada espacial baseada em objetos DTS:X via HDMI/eARC."
@@ -117,7 +115,7 @@ enum class SurroundFormatSpec(
         id = "aac_lc_5_1",
         displayName = "AAC Multicanal (LC / HE-AAC)",
         channelBadge = "2.0 / 5.1",
-        androidEncoding = AudioFormat.ENCODING_AAC_LC,
+        androidEncoding = 10, // AudioFormat.ENCODING_AAC_LC
         channelCount = 6,
         requiresEarCOrHdmi21 = false,
         descriptionPtBr = "Áudio multicanal AAC usado em transmissões ISDB-Tb (TV Digital Brasileira), YouTube 5.1 e MP4."
