@@ -467,7 +467,7 @@ class AndroidTvAudioEngine(
         AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC (Alta Banda)"
         AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> "HDMI/ALSA Line Digital"
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth A2DP"
-        AudioDeviceInfo.TYPE_USB_AUDIO, AudioDeviceInfo.TYPE_USB_DEVICE -> "DAC USB"
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "DAC USB"
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "ALSA Primary Output (hal.audio.out)"
         else -> "Saída ALSA ($type)"
     }

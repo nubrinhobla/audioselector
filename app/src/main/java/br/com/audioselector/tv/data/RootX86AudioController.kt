@@ -92,7 +92,7 @@ class RootX86AudioController {
             appendLine("setprop audio.safemedia.bypass true")
 
             // 3. Destrava switches digitais S/PDIF & HDMI IEC958 para Bitstream (AC-3, E-AC-3 Atmos, TrueHD, DTS-HD)
-            appendLine("for idx in 0 1 2 3 4; do alsa_amixer -c $cardNumber set 'IEC958',$idx on 2>/dev/null || true; done")
+            appendLine("for idx in 0 1 2 3 4; do alsa_amixer -c $cardNumber set 'IEC958',\$idx on 2>/dev/null || true; done")
             appendLine("alsa_amixer -c $cardNumber set 'IEC958 Default PCM' on 2>/dev/null || true")
             appendLine("alsa_amixer -c $cardNumber set Master 100% unmute 2>/dev/null || true")
             appendLine("alsa_amixer -c $cardNumber set PCM 100% unmute 2>/dev/null || true")
