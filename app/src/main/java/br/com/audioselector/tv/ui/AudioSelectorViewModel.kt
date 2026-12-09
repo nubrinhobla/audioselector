@@ -13,6 +13,7 @@ import br.com.audioselector.tv.domain.model.PassthroughPolicy
 import br.com.audioselector.tv.domain.model.SpeakerChannel
 import br.com.audioselector.tv.domain.model.SurroundFormatSpec
 import br.com.audioselector.tv.domain.repository.TvAudioEngine
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +37,7 @@ data class AudioDashboardUiState(
 
 class AudioSelectorViewModel(
     private val engine: TvAudioEngine,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AudioDashboardUiState())
@@ -50,7 +52,7 @@ class AudioSelectorViewModel(
             _uiState.update {
                 it.copy(statusBannerMessage = "Escaneando /proc/asound (GPU AMD Radeon), portas HDMI e privilégios Root/ADB...")
             }
-            val snapshot = withContext(Dispatchers.IO) {
+            val snapshot = withContext(ioDispatcher) {
                 val diag = engine.getNexusPlayerDiagnostics()
                 val currentPolicy = engine.getCurrentPolicy()
                 val sinks = engine.getConnectedSinks()
@@ -92,7 +94,7 @@ class AudioSelectorViewModel(
                 )
             }
 
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(ioDispatcher) {
                 val diag = engine.getNexusPlayerDiagnostics()
                 val preferredHdmiNode = diag.alsaHdmiNodes.firstOrNull { it.eldConnected && it.isAmdGpuHdmi }
                     ?: diag.alsaHdmiNodes.firstOrNull { it.eldConnected }
@@ -156,7 +158,7 @@ class AudioSelectorViewModel(
                     statusBannerMessage = "Roteando saída AMD/ALSA /dev/snd/${node.pcmNodeName} (Card=${node.cardId}, Dev=${node.deviceNumber}) e reiniciando HAL..."
                 )
             }
-            val (ok, updatedDiag, statuses) = withContext(Dispatchers.IO) {
+            val (ok, updatedDiag, statuses) = withContext(ioDispatcher) {
                 val applied = engine.routeGpuAlsaHdmiNode(
                     node = node,
                     bitDepth = _uiState.value.selectedBitDepth,
@@ -211,7 +213,7 @@ class AudioSelectorViewModel(
 
     fun selectPolicy(policy: PassthroughPolicy) {
         viewModelScope.launch {
-            val (appliedGlobally, statuses) = withContext(Dispatchers.IO) {
+            val (appliedGlobally, statuses) = withContext(ioDispatcher) {
                 val ok = engine.applyPolicy(policy)
                 ok to engine.getFormatStatuses(policy)
             }
@@ -233,7 +235,7 @@ class AudioSelectorViewModel(
         viewModelScope.launch {
             val current = _uiState.value.formatStatuses.find { it.spec == spec }?.enabledInSystem ?: false
             val targetState = !current
-            val (updatedPolicy, statuses) = withContext(Dispatchers.IO) {
+            val (updatedPolicy, statuses) = withContext(ioDispatcher) {
                 engine.setFormatEnabled(spec, targetState)
                 val p = engine.getCurrentPolicy()
                 p to engine.getFormatStatuses(p)

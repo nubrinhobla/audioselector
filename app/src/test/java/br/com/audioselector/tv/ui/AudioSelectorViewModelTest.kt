@@ -43,7 +43,7 @@ class AudioSelectorViewModelTest {
     @Test
     fun `activateAllSourceFormats prioriza porta HDMI conectada da placa AMD Radeon e libera todos os 12 formatos`() = runTest {
         val fakeEngine = FakeNexusPlayer14AudioEngine()
-        val viewModel = AudioSelectorViewModel(fakeEngine)
+        val viewModel = AudioSelectorViewModel(fakeEngine, ioDispatcher = testDispatcher)
         advanceUntilIdle()
 
         viewModel.activateAllSourceFormats()
@@ -100,7 +100,7 @@ class AudioSelectorViewModelTest {
     @Test
     fun `runChannelToneTest deve disparar teste acustico no canal selecionado`() = runTest {
         val fakeEngine = FakeNexusPlayer14AudioEngine()
-        val viewModel = AudioSelectorViewModel(fakeEngine)
+        val viewModel = AudioSelectorViewModel(fakeEngine, ioDispatcher = testDispatcher)
         advanceUntilIdle()
 
         viewModel.runChannelToneTest(SpeakerChannel.LOW_FREQUENCY)
