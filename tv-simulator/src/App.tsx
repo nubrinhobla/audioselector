@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Cable,
+  HardDriveDownload,
+  RotateCcw,
   CheckCircle2,
   Cpu,
   Layers,
@@ -18,7 +21,12 @@ import {
 import {
   ALSA_GPU_NODE_PRESETS,
   BitDepthProp,
+  buildHalOverlayScript,
   buildNexusPlayer14RootScript,
+  halOverlayStage,
+  HAL_OVERLAY_TARGETS,
+  HalOverlayStageId,
+  planHalOverlaySteps,
   CodecStackId,
   evaluateFormatStatuses,
   PassthroughPolicyId,
@@ -88,6 +96,10 @@ export function App() {
     'Perfil calibrado para Nexus Player 14 Android TV (LineageOS 21.0 x86_64 • @hmtheboy154 / BRTDTV) com Root (su) + GPU HDMI ALSA.',
   );
 
+  const [halStage, setHalStage] = useState<HalOverlayStageId>('NOT_INSTALLED');
+  const [halLog, setHalLog] = useState<string[]>([]);
+  const [halBusy, setHalBusy] = useState<boolean>(false);
+
   const audioCtxRef = useRef<AudioContext | null>(null);
 
   const activeNode = useMemo(
@@ -105,7 +117,68 @@ export function App() {
     [policy, activeNode, bitDepth, formatStatuses],
   );
 
+  const halScript = useMemo(
+    () => buildHalOverlayScript(activeNode.pcmNodeName),
+    [activeNode.pcmNodeName],
+  );
+
+  const halStageSpec = halOverlayStage(halStage);
+  const halBadgeClass =
+    halStage === 'HAL_LOADED'
+      ? 'badge-green'
+      : halStage === 'BIND_MOUNTED' || halStage === 'STAGED'
+        ? 'badge-cyan'
+        : halStage === 'FAILED'
+          ? 'badge-amber'
+          : 'badge-amber';
+
   const activeCount = formatStatuses.filter((f) => f.enabledInSystem).length;
+
+  /**
+   * Instala o HAL v4 (bind-mount sobre /vendor EROFS). No APK isto roda via
+   * `su`/Ponte ADB; aqui o simulador narra cada comando do HalOverlayInstaller.
+   */
+  const handleInstallHalOverlay = async () => {
+    if (halBusy) return;
+    setHalBusy(true);
+    setHalStage('NOT_INSTALLED');
+    setHalLog([]);
+
+    for (const step of planHalOverlaySteps(activeNode.pcmNodeName)) {
+      await new Promise((r) => setTimeout(r, step.delayMs));
+      setHalStage(step.stage);
+      setHalLog((prev) => [...prev, step.line]);
+    }
+
+    setHalBusy(false);
+    setBannerMsg(
+      `HAL v4 ATIVO em /dev/snd/${activeNode.pcmNodeName}: 8 canais LPCM (5.1/7.1) + IEC61937 (AC-3/E-AC-3/Atmos JOC/DTS/DTS-HD). O HAL estéreo do vendor foi substituído por bind-mount.`,
+    );
+  };
+
+  const handleUninstallHalOverlay = async () => {
+    if (halBusy) return;
+    setHalBusy(true);
+    setHalLog([]);
+
+    const undo = [
+      'umount /vendor/lib/hw/audio.primary.x86.so',
+      'umount /vendor/lib64/hw/audio.primary.x86.so',
+      'umount /vendor/etc/audio_policy_configuration.xml',
+      'nsenter -t 1 -m -- umount /vendor/etc/audio_policy_configuration.xml',
+      'setprop ctl.restart vendor.audio-hal',
+      'NP14_RESTORED_OK — HAL estéreo original e política do vendor de volta',
+    ];
+
+    for (const line of undo) {
+      await new Promise((r) => setTimeout(r, 320));
+      setHalLog((prev) => [...prev, line]);
+    }
+
+    setHalStage('NOT_INSTALLED');
+    setHalBusy(false);
+    setBannerMsg('Overlay removido: HAL estéreo original e política XML do vendor restaurados.');
+  };
 
   const handleActivateAll = () => {
     const allIds = new Set(SURROUND_FORMATS.map((f) => f.id));
@@ -222,9 +295,10 @@ export function App() {
         <div>
           <div className="brand-title">
             <Tv size={30} />
-            <span>AudioSelector TV</span>
+            <span>AudioSelector TV v4.0</span>
             <span className="badge badge-cyan">Nexus Player 14 • x86_64</span>
             <span className="badge badge-green">ROOT (su) ATIVO</span>
+            <span className={`badge ${halBadgeClass}`}>HAL v4: {halStageSpec.labelPtBr}</span>
           </div>
           <p className="brand-subtitle">
             LineageOS 21.0-x86_64_tv (@hmtheboy154 / BRTDTV) • Kernel {kernelVer} • MESA 26.0.3 • Codecs FFmpeg 7.1 C2 &amp; OMX
@@ -292,6 +366,88 @@ export function App() {
           </span>
         </div>
       </div>
+
+      {/* 0. HAL v4 próprio (bind-mount sobre /vendor EROFS) — libera 5.1/7.1 e bitstream */}
+      <section className="section-card" id="hal-v4">
+        <div className="section-header">
+          <h2 className="section-title">
+            <HardDriveDownload size={20} color="#00e5ff" />
+            0. HAL v4 Próprio (8 canais LPCM + IEC61937) — bind-mount sobre `/vendor` EROFS
+          </h2>
+          <span className={`badge ${halBadgeClass}`}>{halStageSpec.labelPtBr}</span>
+        </div>
+
+        <p style={{ fontSize: '0.84rem', color: '#94a3b8', lineHeight: 1.5 }}>
+          O `audio_hw.c` do vendor devolve <code>out_get_channels() = AUDIO_CHANNEL_OUT_STEREO</code> sempre, e é por
+          isso que o menu de formatos do Android TV e todos os apps ficam presos em 2.0 — nenhum
+          `settings put global` resolve. Este botão instala o <code>libaudio_hal_np14.so</code> (x86 + x86_64) por
+          cima do HAL e da política do vendor, com backup, rollback automático e reaplicação a cada boot.
+        </p>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="tv-btn tv-btn-primary"
+            onClick={handleInstallHalOverlay}
+            disabled={halBusy}
+          >
+            <HardDriveDownload size={18} />
+            {halBusy ? 'INSTALANDO HAL...' : 'INSTALAR HAL v4 (5.1/7.1 + BITSTREAM)'}
+          </button>
+          <button
+            type="button"
+            className="tv-btn tv-btn-secondary"
+            onClick={handleUninstallHalOverlay}
+            disabled={halBusy}
+          >
+            <RotateCcw size={17} />
+            Restaurar HAL original
+          </button>
+          <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+            Nó atual: <code>/dev/snd/{activeNode.pcmNodeName}</code> • {HAL_OVERLAY_TARGETS.length} bind-mounts
+            (2 ABIs do HAL + política 7.0)
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {HAL_OVERLAY_TARGETS.map((target) => (
+            <div
+              key={target.vendorPath}
+              className="sink-card"
+              style={{ cursor: 'default', textAlign: 'left' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <Cable size={15} color="#38bdf8" />
+                <span className="badge badge-cyan">{target.selinuxContext.split(':')[2]}</span>
+              </div>
+              <div style={{ fontSize: '0.76rem', color: '#7dd3fc', fontFamily: 'monospace' }}>
+                {target.stageFile.split('/').pop()}
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#94a3b8', fontFamily: 'monospace', marginTop: 4 }}>
+                → {target.vendorPath}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 6 }}>{target.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {halLog.length > 0 && (
+          <pre className="adb-box">{halLog.join('\n')}</pre>
+        )}
+
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: '0.82rem', color: '#38bdf8' }}>
+            Ver o script privilegiado completo (mount -o bind + nsenter + reload do HAL)
+          </summary>
+          <pre className="adb-box" style={{ marginTop: 10 }}>{halScript}</pre>
+        </details>
+      </section>
 
       {/* 1. Portas ALSA HDMI reais da Placa de Vídeo (/proc/asound & /dev/snd/pcmC*D*p) */}
       <section className="section-card">

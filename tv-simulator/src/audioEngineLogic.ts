@@ -421,3 +421,97 @@ export function buildHalOverlayScript(pcmNode: string, restartAudioServer = true
     'dumpsys media.audio_flinger | grep -c "AudioSelector NP14"',
   ].join('\n');
 }
+
+export type HalOverlayStageId = 'NOT_INSTALLED' | 'STAGED' | 'BIND_MOUNTED' | 'HAL_LOADED' | 'FAILED';
+
+export interface HalOverlayStageSpec {
+  id: HalOverlayStageId;
+  labelPtBr: string;
+  summaryPtBr: string;
+}
+
+export const HAL_OVERLAY_STAGES: HalOverlayStageSpec[] = [
+  {
+    id: 'NOT_INSTALLED',
+    labelPtBr: 'Não instalado',
+    summaryPtBr: 'HDMI limitado a 2.0 PCM pelo HAL estéreo original do vendor.',
+  },
+  {
+    id: 'STAGED',
+    labelPtBr: 'Bibliotecas copiadas',
+    summaryPtBr: 'HAL x86/x86_64 + política 7.0 prontos em /data/vendor/audio.',
+  },
+  {
+    id: 'BIND_MOUNTED',
+    labelPtBr: 'Bind-mount aplicado',
+    summaryPtBr: 'Arquivos montados sobre /vendor (EROFS) — aguardando o audioserver.',
+  },
+  {
+    id: 'HAL_LOADED',
+    labelPtBr: 'HAL v4 carregado',
+    summaryPtBr: '8 canais LPCM + IEC61937 ativos: 5.1/7.1 e bitstream liberados.',
+  },
+  {
+    id: 'FAILED',
+    labelPtBr: 'Falhou / revertido',
+    summaryPtBr: 'O HAL v4 não carregou; o HAL original foi restaurado automaticamente.',
+  },
+];
+
+export function halOverlayStage(id: HalOverlayStageId): HalOverlayStageSpec {
+  return HAL_OVERLAY_STAGES.find((s) => s.id === id) ?? HAL_OVERLAY_STAGES[0];
+}
+
+export interface HalOverlayStep {
+  stage: HalOverlayStageId;
+  line: string;
+  delayMs: number;
+}
+
+/**
+ * Passo a passo do que o app executa via `su` (mesma ordem do
+ * `HalOverlayInstaller.kt`). Usado pelo simulador para narrar a instalação.
+ */
+export function planHalOverlaySteps(pcmNode: string, abis: ('x86' | 'x86_64')[] = ['x86', 'x86_64']): HalOverlayStep[] {
+  const steps: HalOverlayStep[] = [
+    { stage: 'NOT_INSTALLED', line: `# HAL v4 — Nexus Player 14 (${pcmNode})`, delayMs: 150 },
+  ];
+
+  for (const abi of abis) {
+    const dest = abi === 'x86' ? 'libaudio_hal_np14.so' : 'libaudio_hal_np14_64.so';
+    steps.push({
+      stage: 'STAGED',
+      line: `cp -f /data/app/.../lib/${abi}/libaudio_hal_np14.so /data/vendor/audio/${dest}`,
+      delayMs: 350,
+    });
+  }
+
+  steps.push(
+    { stage: 'STAGED', line: 'cp -f .../cache/audio_policy_configuration_np14.xml /data/vendor/audio/', delayMs: 220 },
+    { stage: 'STAGED', line: 'chcon u:object_r:vendor_hal_file:s0 /data/vendor/audio/libaudio_hal_np14.so', delayMs: 200 },
+    { stage: 'STAGED', line: 'chmod 0644 + chown root:root (HAL 32/64-bit + política)', delayMs: 200 },
+  );
+
+  for (const target of HAL_OVERLAY_TARGETS) {
+    steps.push({
+      stage: 'BIND_MOUNTED',
+      line: `mount -o bind ${target.stageFile} ${target.vendorPath}`,
+      delayMs: 260,
+    });
+  }
+
+  steps.push(
+    { stage: 'BIND_MOUNTED', line: `nsenter -t 1 -m -- mountpoint -q /vendor/etc/audio_policy_configuration.xml`, delayMs: 220 },
+    { stage: 'BIND_MOUNTED', line: `setprop persist.audioselector.hdmi.pcm ${pcmNode}`, delayMs: 160 },
+    { stage: 'BIND_MOUNTED', line: 'setprop ctl.restart vendor.audio-hal', delayMs: 300 },
+    { stage: 'HAL_LOADED', line: 'dumpsys media.audio_flinger | grep -c "AudioSelector NP14" → 1', delayMs: 500 },
+    { stage: 'HAL_LOADED', line: 'NP14_MOUNTED_OK / NP14_HAL_LOADED_OK / NP14_POLICY_LOADED_OK', delayMs: 200 },
+    {
+      stage: 'HAL_LOADED',
+      line: '8ch LPCM 5.1/7.1 + AC-3/E-AC-3/Atmos JOC/DTS/DTS-HD liberados no AudioFlinger',
+      delayMs: 0,
+    },
+  );
+
+  return steps;
+}

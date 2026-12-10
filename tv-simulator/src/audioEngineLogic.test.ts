@@ -4,7 +4,10 @@ import {
   buildHalOverlayPlan,
   buildHalOverlayScript,
   buildNexusPlayer14RootScript,
+  halOverlayStage,
+  HAL_OVERLAY_STAGES,
   HAL_SURROUND_CHANNEL_MAP,
+  planHalOverlaySteps,
   evaluateFormatStatuses,
   SURROUND_FORMATS,
 } from './audioEngineLogic';
@@ -68,5 +71,28 @@ describe('v4.0 — HAL próprio (bind-mount sobre /vendor EROFS)', () => {
     const plan = buildHalOverlayPlan('pcmC1D3p');
     expect(plan.bindMountedPaths).toHaveLength(3);
     expect(plan.rollbackCommand).toContain('umount /vendor/etc/audio_policy_configuration.xml');
+  });
+});
+
+describe('v4.0 — fluxo do botão "INSTALAR HAL v4" no simulador', () => {
+  it('narra a instalação até HAL_LOADED passando por STAGED e BIND_MOUNTED', () => {
+    const steps = planHalOverlaySteps('pcmC1D7p');
+    const stages = steps.map((s) => s.stage);
+
+    expect(stages).toContain('STAGED');
+    expect(stages).toContain('BIND_MOUNTED');
+    expect(stages[stages.length - 1]).toBe('HAL_LOADED');
+
+    const text = steps.map((s) => s.line).join('\n');
+    expect(text).toContain('/data/vendor/audio/libaudio_hal_np14.so');
+    expect(text).toContain('/data/vendor/audio/libaudio_hal_np14_64.so');
+    expect(text).toContain('setprop ctl.restart vendor.audio-hal');
+    expect(text).toContain('AudioSelector NP14');
+  });
+
+  it('descreve cada estágio em português e o resumo do HAL_LOADED', () => {
+    expect(halOverlayStage('NOT_INSTALLED').labelPtBr).toContain('Não instalado');
+    expect(halOverlayStage('HAL_LOADED').summaryPtBr).toContain('8 canais');
+    expect(HAL_OVERLAY_STAGES).toHaveLength(5);
   });
 });
