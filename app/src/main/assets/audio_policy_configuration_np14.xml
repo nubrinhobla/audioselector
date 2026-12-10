@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AudioSelector NP14 — replacement /vendor/etc/audio_policy_configuration.xml
+  for the Nexus Player 14 (LineageOS 21.0 x86_64 / Android 14, HIDL audio 7.x).
+
+  Why this file is needed: the stock Android-x86 policy only declares a
+  Speaker/Built-In-Mic primary module with 2.0 channels and never attaches
+  "HDMI Out", so AudioPolicyManager can neither report surround formats to the
+  Android TV settings menu nor route 5.1/7.1/bitstream to the AMD Radeon HDMI.
+
+  Notes for version="7.0":
+    * samplingRates / channelMasks / flags / encodedFormats are SPACE separated
+      (Serializer.cpp sets these separators for 7.0/7.1); <route sources> stays
+      comma separated.
+    * <surroundSound><formats> uses <format name="..."/> children.
+-->
+<audioPolicyConfiguration version="7.0" xmlns:xi="http://www.w3.org/2001/XInclude">
+
+    <globalConfiguration speaker_drc_enabled="false"/>
+
+    <modules>
+        <!-- ============================================================
+             Primary HAL: AudioSelector NP14 (8ch LPCM + IEC61937)
+             ============================================================ -->
+        <module name="primary" halVersion="2.0">
+            <attachedDevices>
+                <item>HDMI Out</item>
+                <item>Built-In Mic</item>
+            </attachedDevices>
+            <defaultOutputDevice>HDMI Out</defaultOutputDevice>
+
+            <mixPorts>
+                <!-- Stereo mixer used for all system sounds. -->
+                <mixPort name="primary output" role="source"
+                         flags="AUDIO_OUTPUT_FLAG_PRIMARY">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="44100 48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
+                             samplingRates="44100 48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_FLOAT"
+                             samplingRates="44100 48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                </mixPort>
+
+                <!-- Multichannel LPCM (Kodi/ExoPlayer/Netflix 5.1-7.1 PCM). -->
+                <mixPort name="direct_pcm" role="source"
+                         flags="AUDIO_OUTPUT_FLAG_DIRECT">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_2POINT1 AUDIO_CHANNEL_OUT_QUAD AUDIO_CHANNEL_OUT_QUAD_SIDE AUDIO_CHANNEL_OUT_5POINT1 AUDIO_CHANNEL_OUT_5POINT1_SIDE AUDIO_CHANNEL_OUT_7POINT1"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_QUAD AUDIO_CHANNEL_OUT_5POINT1 AUDIO_CHANNEL_OUT_5POINT1_SIDE AUDIO_CHANNEL_OUT_7POINT1"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_FLOAT"
+                             samplingRates="44100 48000 96000 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_5POINT1 AUDIO_CHANNEL_OUT_7POINT1"/>
+                </mixPort>
+
+                <!-- IEC61937 bitstream passthrough (AC-3/E-AC-3/Atmos/DTS/DTS-HD). -->
+                <mixPort name="hdmi_bitstream" role="source"
+                         flags="AUDIO_OUTPUT_FLAG_DIRECT">
+                    <profile name="" format="AUDIO_FORMAT_AC3"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_E_AC3"
+                             samplingRates="48000 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_E_AC3_JOC"
+                             samplingRates="48000 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_DTS"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_DTS_HD"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_7POINT1"/>
+                    <profile name="" format="AUDIO_FORMAT_IEC61937"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_7POINT1"/>
+                </mixPort>
+
+                <!-- Capture: the internal microphone of the box / HDMI capture. -->
+                <mixPort name="primary input" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="8000 11025 16000 22050 24000 32000 44100 48000"
+                             channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
+                </mixPort>
+            </mixPorts>
+
+            <devicePorts>
+                <devicePort tagName="HDMI Out" type="AUDIO_DEVICE_OUT_HDMI"
+                            role="sink"
+                            encodedFormats="AUDIO_FORMAT_AC3 AUDIO_FORMAT_E_AC3 AUDIO_FORMAT_E_AC3_JOC AUDIO_FORMAT_DTS AUDIO_FORMAT_DTS_HD AUDIO_FORMAT_DTS_HD_MA AUDIO_FORMAT_IEC61937">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="32000 44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_2POINT1 AUDIO_CHANNEL_OUT_QUAD AUDIO_CHANNEL_OUT_QUAD_SIDE AUDIO_CHANNEL_OUT_5POINT1 AUDIO_CHANNEL_OUT_5POINT1_SIDE AUDIO_CHANNEL_OUT_7POINT1"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
+                             samplingRates="32000 44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_5POINT1 AUDIO_CHANNEL_OUT_7POINT1"/>
+                    <profile name="" format="AUDIO_FORMAT_IEC61937"
+                             samplingRates="48000 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_7POINT1"/>
+                </devicePort>
+
+                <!-- Declared so apps may still force-route to the analogue jack;
+                     the HAL keeps driving the HDMI converter on this box. -->
+                <devicePort tagName="Speaker" type="AUDIO_DEVICE_OUT_SPEAKER" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="44100 48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                </devicePort>
+
+                <devicePort tagName="Built-In Mic" type="AUDIO_DEVICE_IN_BUILTIN_MIC" role="source">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="8000 11025 16000 22050 24000 32000 44100 48000"
+                             channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
+                </devicePort>
+            </devicePorts>
+
+            <routes>
+                <route type="mix" sink="HDMI Out"
+                       sources="primary output,direct_pcm,hdmi_bitstream"/>
+                <route type="mix" sink="Speaker" sources="primary output"/>
+                <route type="mix" sink="primary input" sources="Built-In Mic"/>
+            </routes>
+        </module>
+
+        <!-- Stock vendor HAL stubs kept so Bluetooth / USB / remote-submix /
+             screen-capture audio keep working. Any include whose file is not
+             present in /vendor/etc is stripped by the app at install time. -->
+        <xi:include href="a2dp_in_audio_policy_configuration_7_0.xml"/>
+        <xi:include href="usb_audio_policy_configuration.xml"/>
+        <xi:include href="r_submix_audio_policy_configuration.xml"/>
+        <xi:include href="bluetooth_audio_policy_configuration_7_0.xml"/>
+    </modules>
+
+    <volumes>
+        <xi:include href="audio_policy_volumes.xml"/>
+        <xi:include href="default_volume_tables.xml"/>
+    </volumes>
+
+    <!-- Formats the Android TV "Surround sound" settings menu can toggle and
+         that AudioPolicyManager::getReportedSurroundFormats() reports for HDMI. -->
+    <surroundSound>
+        <formats>
+            <format name="AUDIO_FORMAT_AC3"/>
+            <format name="AUDIO_FORMAT_E_AC3"/>
+            <format name="AUDIO_FORMAT_E_AC3_JOC"/>
+            <format name="AUDIO_FORMAT_DTS"/>
+            <format name="AUDIO_FORMAT_DTS_HD"/>
+            <format name="AUDIO_FORMAT_IEC61937"/>
+        </formats>
+    </surroundSound>
+
+</audioPolicyConfiguration>

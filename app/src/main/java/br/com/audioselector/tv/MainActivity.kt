@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
                 onSelectPolicy = viewModel::selectPolicy,
                 onToggleFormat = viewModel::toggleFormat,
                 onTestChannel = viewModel::runChannelToneTest,
+                onInstallHalOverlay = viewModel::installHalOverlay,
+                onUninstallHalOverlay = viewModel::uninstallHalOverlay,
                 onOpenDeveloperSettings = ::openDeveloperSettings,
                 onOpenSystemSoundSettings = ::openTvSoundSettings,
                 onRefresh = viewModel::refreshSystemAudioState,

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import br.com.audioselector.tv.domain.model.AlsaHdmiNode
 import br.com.audioselector.tv.domain.model.AudioFormatStatus
 import br.com.audioselector.tv.domain.model.CodecStackMode
+import br.com.audioselector.tv.domain.model.HalOverlayStage
 import br.com.audioselector.tv.domain.model.HalPcmBitDepth
 import br.com.audioselector.tv.domain.model.PassthroughPolicy
 import br.com.audioselector.tv.domain.model.SpeakerChannel
@@ -63,6 +64,8 @@ fun TvAudioDashboardScreen(
     onSelectPolicy: (PassthroughPolicy) -> Unit,
     onToggleFormat: (SurroundFormatSpec) -> Unit,
     onTestChannel: (SpeakerChannel) -> Unit,
+    onInstallHalOverlay: () -> Unit,
+    onUninstallHalOverlay: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
     onOpenSystemSoundSettings: () -> Unit,
     onRefresh: () -> Unit,
@@ -89,7 +92,7 @@ fun TvAudioDashboardScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "AudioSelector TV v3.0 • NP14 AMD/x86_64",
+                                text = "AudioSelector TV v4.0 • NP14 AMD/x86_64",
                                 color = TvAccentCyan,
                                 fontSize = 26.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -115,7 +118,7 @@ fun TvAudioDashboardScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "LineageOS 21.0 x86_64 (@hmtheboy154 / BRTDTV) • Dual-HAL (audio.hdmi.x86 + audio.primary.x86) + IEC958",
+                            text = "LineageOS 21.0 x86_64 (@hmtheboy154 / BRTDTV) • HAL v4 próprio (8ch LPCM + IEC61937) por bind-mount em /vendor (EROFS)",
                             color = TvTextSecondary,
                             fontSize = 13.sp,
                         )
@@ -193,6 +196,131 @@ fun TvAudioDashboardScreen(
                             color = Color(0xFFFDE68A),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 0. HAL v4 (bind-mount em /vendor EROFS) — o que realmente libera 5.1/7.1 na HDMI
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("0. HAL v4 Próprio (8 canais LPCM + IEC61937) — bind-mount sobre /vendor EROFS")
+                Spacer(modifier = Modifier.height(2.dp))
+
+                val hal = uiState.halOverlayStatus
+                val accent = when (hal.stage) {
+                    HalOverlayStage.HAL_LOADED -> TvAccentGreen
+                    HalOverlayStage.BIND_MOUNTED -> TvAccentCyan
+                    HalOverlayStage.STAGED -> TvAccentAmber
+                    HalOverlayStage.FAILED -> Color(0xFFEF4444)
+                    HalOverlayStage.NOT_INSTALLED -> TvTextSecondary
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0C142C))
+                        .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .padding(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(accent.copy(alpha = 0.2f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = hal.stage.labelPtBr,
+                                    color = accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = hal.summaryPtBr,
+                                color = TvTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+
+                        Text(text = hal.detail, color = TvTextSecondary, fontSize = 12.sp)
+
+                        if (hal.libraryBindMounts.isNotEmpty()) {
+                            Text(
+                                text = "Bind-mounts: " + hal.libraryBindMounts.joinToString("  •  "),
+                                color = TvAccentCyan,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        hal.policyBindMount?.let { mount ->
+                            Text(
+                                text = "Política 7.0: $mount",
+                                color = TvAccentCyan,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        hal.halDumpSignature?.let { signature ->
+                            Text(
+                                text = "AudioFlinger: $signature",
+                                color = TvAccentGreen,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        if (hal.surroundFormatsReported.isNotEmpty()) {
+                            Text(
+                                text = "Formatos no sistema: " + hal.surroundFormatsReported.joinToString(", "),
+                                color = TvTextSecondary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        if (hal.selinuxContexts.isNotBlank()) {
+                            Text(
+                                text = hal.selinuxContexts,
+                                color = TvTextSecondary,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvFocusableActionButton(
+                        label = if (uiState.isInstallingHal) "INSTALANDO HAL..." else "🔧 INSTALAR HAL v4 (5.1/7.1 + Bitstream)",
+                        accentColor = TvAccentCyan,
+                        onClick = onInstallHalOverlay,
+                    )
+                    TvFocusableActionButton(
+                        label = "↩ Restaurar HAL Original",
+                        accentColor = Color(0xFF64748B),
+                        onClick = onUninstallHalOverlay,
+                    )
+                }
+
+                uiState.halOverlayLog?.takeIf { it.isNotBlank() }?.let { log ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF060B18))
+                            .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = log,
+                            color = Color(0xFF93C5FD),
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
                         )
                     }
                 }

@@ -14,6 +14,8 @@ import br.com.audioselector.tv.domain.model.AlsaHdmiNode
 import br.com.audioselector.tv.domain.model.AudioFormatStatus
 import br.com.audioselector.tv.domain.model.AudioOutputSink
 import br.com.audioselector.tv.domain.model.CodecStackMode
+import br.com.audioselector.tv.domain.model.HalOverlayResult
+import br.com.audioselector.tv.domain.model.HalOverlayStatus
 import br.com.audioselector.tv.domain.model.HalPcmBitDepth
 import br.com.audioselector.tv.domain.model.NexusPlayer14Diagnostics
 import br.com.audioselector.tv.domain.model.PassthroughPolicy
@@ -34,6 +36,8 @@ class AndroidTvAudioEngine(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val halInstaller = HalOverlayInstaller(context, rootController)
 
     override fun hasWriteSecureSettingsPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -252,9 +256,16 @@ class AndroidTvAudioEngine(
             restartAudioServer = restartAudioServer,
         )
 
-        // Também grava via ContentResolver local caso WRITE_SECURE_SETTINGS tenha acabado de ser concedida
+        // v4.0: instala o HAL proprio de 8 canais por bind-mount (o HAL do vendor e estereo).
+        val overlay = halInstaller.install(node.pcmNodeName, restartAudioServer = restartAudioServer)
+        prefs.edit()
+            .putBoolean(KEY_HAL_OVERLAY_INSTALLED, overlay.success)
+            .putString(KEY_HAL_OVERLAY_LAST_LOG, overlay.logLines.joinToString("\n").take(4000))
+            .apply()
+
+        // Tambem grava via ContentResolver local caso WRITE_SECURE_SETTINGS tenha acabado de ser concedida
         writeAndroid14SurroundSettings(PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS)
-        return ok
+        return ok || overlay.success
     }
 
     suspend fun reapplySavedX86HdmiConfigOnBoot() {
@@ -294,9 +305,48 @@ class AndroidTvAudioEngine(
             bitDepth = bitDepth,
             enabledEncodingIdsCsv = enabledCsv,
             enableMultichannelLpcm = true,
-            restartAudioServer = true,
+            restartAudioServer = false,
         )
+
+        // O /vendor e EROFS: os bind-mounts do HAL v4 somem a cada boot e precisam
+        // ser reaplicados aqui antes de religar o HAL HIDL.
+        if (prefs.getBoolean(KEY_HAL_OVERLAY_INSTALLED, false)) {
+            val overlay = halInstaller.install(savedPcm, restartAudioServer = true)
+            prefs.edit()
+                .putBoolean(KEY_HAL_OVERLAY_INSTALLED, overlay.success)
+                .putString(KEY_HAL_OVERLAY_LAST_LOG, overlay.logLines.joinToString("\n").take(4000))
+                .apply()
+        }
     }
+
+    /**
+     * Instala o HAL v4 (`libaudio_hal_np14.so`) por bind-mount sobre
+     * `/vendor/lib{,64}/hw/audio.primary.x86.so` e recarrega o HAL HIDL 7.1.
+     * E isto que finalmente libera 5.1/7.1 LPCM e IEC61937 (AC-3/E-AC-3/DTS)
+     * para o Android TV, Kodi, ExoPlayer e o menu de formatos do sistema.
+     */
+    override suspend fun installHalOverlay(node: AlsaHdmiNode?): HalOverlayResult {
+        val pcmNode = node?.pcmNodeName ?: prefs.getString(KEY_SAVED_ALSA_PCM_NODE, null)
+        val result = halInstaller.install(pcmNode, restartAudioServer = true)
+        prefs.edit()
+            .putBoolean(KEY_HAL_OVERLAY_INSTALLED, result.success)
+            .putString(KEY_HAL_OVERLAY_LAST_LOG, result.logLines.joinToString("\n").take(4000))
+            .apply()
+
+        if (result.success) {
+            writeAndroid14SurroundSettings(PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS)
+        }
+        return result
+    }
+
+    override suspend fun uninstallHalOverlay(): HalOverlayResult {
+        val result = halInstaller.uninstall()
+        prefs.edit().putBoolean(KEY_HAL_OVERLAY_INSTALLED, false).apply()
+        return result
+    }
+
+    override fun getHalOverlayStatus(): HalOverlayStatus =
+        halInstaller.readStatus(withDump = rootController.hasCachedRoot())
 
     override suspend fun playChannelTestTone(channel: SpeakerChannel, durationMs: Long) {
         withContext(Dispatchers.IO) {
@@ -506,6 +556,8 @@ class AndroidTvAudioEngine(
         private const val KEY_SAVED_ALSA_DEV = "saved_alsa_dev"
         private const val KEY_SAVED_ALSA_CARD_ID = "saved_alsa_card_id"
         private const val KEY_SAVED_ALSA_BIT_DEPTH = "saved_alsa_bit_depth"
+        private const val KEY_HAL_OVERLAY_INSTALLED = "hal_overlay_installed"
+        private const val KEY_HAL_OVERLAY_LAST_LOG = "hal_overlay_last_log"
 
         private const val SETTING_ENCODED_SURROUND_OUTPUT = "encoded_surround_output"
         private const val SETTING_ENCODED_SURROUND_ENABLED_FORMATS = "encoded_surround_output_enabled_formats"

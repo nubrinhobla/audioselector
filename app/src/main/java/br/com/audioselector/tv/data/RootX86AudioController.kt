@@ -402,14 +402,25 @@ class RootX86AudioController {
 
     data class ShellResult(val exitCode: Int, val stdout: String, val stderr: String)
 
-    private fun runPrivilegedCommand(script: String): ShellResult {
+    /**
+     * Executa um script como root (`su`) ou pela ponte ADB local (`127.0.0.1:5555`).
+     * Usado pelo [HalOverlayInstaller] (bind-mount do HAL, chcon, ctl.restart) e
+     * pelos testes de diagnóstico.
+     */
+    fun execPrivileged(script: String, timeoutSec: Long = 20L): ShellResult =
+        runPrivilegedCommand(script.trimIndent(), timeoutSec)
+
+    /** `true` quando um binario `su` (ou a ponte ADB local) ja foi validado nesta sessao. */
+    fun hasCachedRoot(): Boolean = cachedSuPath != null
+
+    private fun runPrivilegedCommand(script: String, timeoutSec: Long = 12L): ShellResult {
         val currentSu = cachedSuPath
         if (currentSu != null) {
             return if (currentSu.endsWith(":0")) {
                 val bin = currentSu.removeSuffix(":0")
-                execProcessArgs(listOf(bin, "0", "sh", "-c", script), timeoutSec = 12)
+                execProcessArgs(listOf(bin, "0", "sh", "-c", script), timeoutSec = timeoutSec)
             } else {
-                execProcessWithStdin(listOf(currentSu), "$script\nexit\n", timeoutSec = 12)
+                execProcessWithStdin(listOf(currentSu), "$script\nexit\n", timeoutSec = timeoutSec)
             }
         }
 
@@ -418,9 +429,9 @@ class RootX86AudioController {
         if (probe.backend == RootAccessBackend.SU_BINARY && probe.suPath != null) {
             return if (probe.suPath.endsWith(":0")) {
                 val bin = probe.suPath.removeSuffix(":0")
-                execProcessArgs(listOf(bin, "0", "sh", "-c", script), timeoutSec = 12)
+                execProcessArgs(listOf(bin, "0", "sh", "-c", script), timeoutSec = timeoutSec)
             } else {
-                execProcessWithStdin(listOf(probe.suPath), "$script\nexit\n", timeoutSec = 12)
+                execProcessWithStdin(listOf(probe.suPath), "$script\nexit\n", timeoutSec = timeoutSec)
             }
         }
 

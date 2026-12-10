@@ -106,3 +106,71 @@ data class NexusPlayer14Diagnostics(
     val alsaHdmiNodes: List<AlsaHdmiNode>,
     val lastExecutionLog: String,
 )
+
+/**
+ * Estágio do HAL próprio (`libaudio_hal_np14.so`) instalado por bind-mount sobre
+ * `/vendor/lib{,64}/hw/audio.primary.x86.so` no Nexus Player 14.
+ *
+ * O `/vendor` do LineageOS 21 x86_64 é **EROFS (somente leitura)**, portanto a
+ * única forma de substituir o HAL estéreo original é copiar a biblioteca para
+ * `/data/vendor/audio`, aplicar o contexto SELinux correto e fazer `mount -o bind`
+ * sobre o arquivo original — reaplicando o bind em cada boot.
+ */
+enum class HalOverlayStage(val labelPtBr: String) {
+    NOT_INSTALLED("Não instalado — HAL estéreo original em uso"),
+    STAGED("Bibliotecas copiadas para /data/vendor/audio"),
+    BIND_MOUNTED("Bind-mount aplicado em /vendor (aguardando audioserver)"),
+    HAL_LOADED("HAL v4 carregado — 8 canais LPCM + IEC61937 ativos"),
+    FAILED("Falha na instalação — HAL original preservado");
+
+    val isActive: Boolean
+        get() = this == HAL_LOADED
+}
+
+/**
+ * Estado real do overlay do HAL, lido de `/proc/self/mounts`, do diretório
+ * `/data/vendor/audio` e do dump do AudioFlinger (quando há root/ADB).
+ */
+data class HalOverlayStatus(
+    val stage: HalOverlayStage,
+    val libraryBindMounts: List<String>,
+    val policyBindMount: String?,
+    val stagedLibraries: List<String>,
+    val halDumpSignature: String?,
+    val surroundFormatsReported: List<String>,
+    val selinuxContexts: String,
+    val detail: String,
+) {
+    val isLibraryMounted: Boolean
+        get() = libraryBindMounts.isNotEmpty()
+
+    val isPolicyMounted: Boolean
+        get() = policyBindMount != null
+
+    val summaryPtBr: String
+        get() = when (stage) {
+            HalOverlayStage.HAL_LOADED ->
+                "HAL v4 ativo: ${libraryBindMounts.size} biblioteca(s) + política XML montadas"
+            HalOverlayStage.BIND_MOUNTED ->
+                "Bind-mount aplicado, mas o AudioFlinger ainda não confirmou a assinatura do HAL v4"
+            HalOverlayStage.STAGED ->
+                "Arquivos prontos em /data/vendor/audio — falta o bind-mount (root/ADB)"
+            HalOverlayStage.FAILED ->
+                "Instalação falhou; o HAL estéreo original continua no lugar"
+            HalOverlayStage.NOT_INSTALLED ->
+                "Nenhum overlay instalado — HDMI limitado a 2.0 PCM pelo HAL original"
+        }
+
+    companion object {
+        val NOT_INSTALLED = HalOverlayStatus(
+            stage = HalOverlayStage.NOT_INSTALLED,
+            libraryBindMounts = emptyList(),
+            policyBindMount = null,
+            stagedLibraries = emptyList(),
+            halDumpSignature = null,
+            surroundFormatsReported = emptyList(),
+            selinuxContexts = "",
+            detail = "Execute 'Instalar HAL v4' com root/ADB ativo.",
+        )
+    }
+}

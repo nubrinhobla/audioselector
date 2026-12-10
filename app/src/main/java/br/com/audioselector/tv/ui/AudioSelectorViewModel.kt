@@ -7,6 +7,7 @@ import br.com.audioselector.tv.domain.model.AlsaHdmiNode
 import br.com.audioselector.tv.domain.model.AudioFormatStatus
 import br.com.audioselector.tv.domain.model.AudioOutputSink
 import br.com.audioselector.tv.domain.model.CodecStackMode
+import br.com.audioselector.tv.domain.model.HalOverlayStatus
 import br.com.audioselector.tv.domain.model.HalPcmBitDepth
 import br.com.audioselector.tv.domain.model.NexusPlayer14Diagnostics
 import br.com.audioselector.tv.domain.model.PassthroughPolicy
@@ -33,6 +34,9 @@ data class AudioDashboardUiState(
     val activeTestingChannel: SpeakerChannel? = null,
     val isApplyingRootFix: Boolean = false,
     val statusBannerMessage: String? = null,
+    val halOverlayStatus: HalOverlayStatus = HalOverlayStatus.NOT_INSTALLED,
+    val isInstallingHal: Boolean = false,
+    val halOverlayLog: String? = null,
 )
 
 class AudioSelectorViewModel(
@@ -61,7 +65,8 @@ class AudioSelectorViewModel(
                 val codecMode = engine.getSelectedCodecStackMode()
                 val bitDepth = HalPcmBitDepth.entries.find { it.propValue == diag.propHalAudioHdmiFormat }
                     ?: HalPcmBitDepth.S16_LE
-                RefreshSnapshot(diag, sinks, currentPolicy, codecMode, bitDepth, statuses, hasPerm)
+                val halStatus = engine.getHalOverlayStatus()
+                RefreshSnapshot(diag, sinks, currentPolicy, codecMode, bitDepth, statuses, hasPerm, halStatus)
             }
 
             _uiState.update {
@@ -73,6 +78,7 @@ class AudioSelectorViewModel(
                     selectedBitDepth = snapshot.bitDepth,
                     formatStatuses = snapshot.statuses,
                     hasSecurePermission = snapshot.hasPerm,
+                    halOverlayStatus = snapshot.halStatus,
                     statusBannerMessage = "Escaneamento concluído: ${snapshot.diag.alsaHdmiNodes.size} saídas ALSA detectadas • ${snapshot.diag.suDiagnosticDetail}"
                 )
             }
@@ -124,10 +130,19 @@ class AudioSelectorViewModel(
                     _uiState.value.selectedBitDepth,
                     statuses,
                     engine.hasWriteSecureSettingsPermission(),
+                    engine.getHalOverlayStatus(),
                 ))
             }
 
             val (ok, node, snap) = result
+            val halNote = when (snap.halStatus.stage) {
+                br.com.audioselector.tv.domain.model.HalOverlayStage.HAL_LOADED ->
+                    " HAL v4 ATIVO (8 canais + IEC61937)."
+                br.com.audioselector.tv.domain.model.HalOverlayStage.BIND_MOUNTED ->
+                    " Bind-mount do HAL v4 aplicado."
+                else ->
+                    " HAL v4 pendente: ${snap.halStatus.detail}"
+            }
             val msg = if (ok && snap.diag.hasRootAccess) {
                 "SUCESSO! Placa AMD '${node?.pcmNodeName ?: "HDMI"}' (${node?.cardId} dev ${node?.deviceNumber}) ativada em persist.audio.hdmi + hal.audio.out.hdmi + IEC958 ON + Todos os formatos liberados!"
             } else if (ok) {
@@ -135,6 +150,7 @@ class AudioSelectorViewModel(
             } else {
                 "Atenção: ${snap.diag.suDiagnosticDetail} — Abra 'Opções do Desenvolvedor' (botão no topo) e ligue 'Depuração por Rede / Acesso Root'."
             }
+            val msgWithHal = msg + halNote
 
             _uiState.update {
                 it.copy(
@@ -144,7 +160,8 @@ class AudioSelectorViewModel(
                     policy = snap.policy,
                     formatStatuses = snap.statuses,
                     hasSecurePermission = snap.hasPerm,
-                    statusBannerMessage = msg,
+                    halOverlayStatus = snap.halStatus,
+                    statusBannerMessage = msgWithHal,
                 )
             }
         }
@@ -250,6 +267,68 @@ class AudioSelectorViewModel(
         }
     }
 
+    /**
+     * Instala o HAL v4 (bind-mount do `libaudio_hal_np14.so` + política 7.0)
+     * sobre o HAL estéreo do vendor. É a única etapa capaz de fazer o Android TV
+     * reportar 5.1/7.1 e liberar AC-3/E-AC-3/DTS na saída HDMI da AMD.
+     */
+    fun installHalOverlay() {
+        if (_uiState.value.isInstallingHal) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInstallingHal = true,
+                    statusBannerMessage = "Copiando HAL v4 (x86 + x86_64) para /data/vendor/audio, aplicando SELinux, bind-mount em /vendor e reiniciando vendor.audio-hal...",
+                )
+            }
+
+            val (result, status) = withContext(ioDispatcher) {
+                val diag = engine.getNexusPlayerDiagnostics()
+                val node = diag.alsaHdmiNodes.firstOrNull { it.eldConnected && it.isAmdGpuHdmi }
+                    ?: diag.alsaHdmiNodes.firstOrNull { it.eldConnected }
+                    ?: diag.alsaHdmiNodes.firstOrNull { it.isAmdGpuHdmi }
+                    ?: diag.alsaHdmiNodes.firstOrNull()
+                val res = engine.installHalOverlay(node)
+                res to engine.getHalOverlayStatus()
+            }
+
+            _uiState.update {
+                it.copy(
+                    isInstallingHal = false,
+                    halOverlayStatus = status,
+                    halOverlayLog = result.logLines.joinToString("\n").take(3000),
+                    statusBannerMessage = result.messagePtBr,
+                    formatStatuses = engine.getFormatStatuses(it.policy),
+                )
+            }
+        }
+    }
+
+    /** Remove o bind-mount e devolve o HAL + política originais do vendor. */
+    fun uninstallHalOverlay() {
+        if (_uiState.value.isInstallingHal) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInstallingHal = true,
+                    statusBannerMessage = "Removendo bind-mounts de /vendor e religando o HAL original...",
+                )
+            }
+            val (result, status) = withContext(ioDispatcher) {
+                val res = engine.uninstallHalOverlay()
+                res to engine.getHalOverlayStatus()
+            }
+            _uiState.update {
+                it.copy(
+                    isInstallingHal = false,
+                    halOverlayStatus = status,
+                    halOverlayLog = result.logLines.joinToString("\n").take(2000),
+                    statusBannerMessage = result.messagePtBr,
+                )
+            }
+        }
+    }
+
     fun runChannelToneTest(channel: SpeakerChannel) {
         if (_uiState.value.activeTestingChannel != null) return
 
@@ -278,6 +357,7 @@ class AudioSelectorViewModel(
         val bitDepth: HalPcmBitDepth,
         val statuses: List<AudioFormatStatus>,
         val hasPerm: Boolean,
+        val halStatus: HalOverlayStatus,
     )
 
     companion object {

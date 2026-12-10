@@ -321,7 +321,7 @@ export function buildNexusPlayer14RootScript(
   const pcm = alsaNode.pcmNodeName;
 
   const rootScript = [
-    `# Executado pelo AudioSelector TV v3.0 (via su OU Ponte ADB Local 127.0.0.1:5555) no Nexus Player 14`,
+    `# Executado pelo AudioSelector TV v3.0/v4.0 (via su OU Ponte ADB Local 127.0.0.1:5555) no Nexus Player 14`,
     `# 1) HAL Multicanal HDMI (audio.hdmi.x86 / tinyaudio_hw.c — Persistente no disco!)`,
     `setprop persist.audio.hdmi.card ${cardId}`,
     `setprop persist.audio.hdmi.card_num ${c}`,
@@ -340,4 +340,84 @@ export function buildNexusPlayer14RootScript(
   ].join('\n');
 
   return { modeValue, encodingsCsv, rootScript };
+}
+
+// ---------------------------------------------------------------------------
+// v4.0 — HAL próprio (libaudio_hal_np14.so) instalado por bind-mount
+// ---------------------------------------------------------------------------
+
+export interface HalOverlayTarget {
+  stageFile: string;
+  vendorPath: string;
+  selinuxContext: string;
+  label: string;
+}
+
+export const HAL_OVERLAY_TARGETS: HalOverlayTarget[] = [
+  {
+    stageFile: '/data/vendor/audio/libaudio_hal_np14.so',
+    vendorPath: '/vendor/lib/hw/audio.primary.x86.so',
+    selinuxContext: 'u:object_r:vendor_hal_file:s0',
+    label: 'HAL 32-bit (serviço vendor.audio-hal é prefer32)',
+  },
+  {
+    stageFile: '/data/vendor/audio/libaudio_hal_np14_64.so',
+    vendorPath: '/vendor/lib64/hw/audio.primary.x86.so',
+    selinuxContext: 'u:object_r:vendor_hal_file:s0',
+    label: 'HAL 64-bit (fallback de builds x86_64-only)',
+  },
+  {
+    stageFile: '/data/vendor/audio/audio_policy_configuration_np14.xml',
+    vendorPath: '/vendor/etc/audio_policy_configuration.xml',
+    selinuxContext: 'u:object_r:vendor_configs_file:s0',
+    label: 'Política 7.0 (HDMI Out anexado + direct_pcm + hdmi_bitstream)',
+  },
+];
+
+export const HAL_SURROUND_CHANNEL_MAP: Record<string, number[]> = {
+  // ALSA slot -> índice do canal Android (sound/hda/hdmi_chmap.c)
+  '5POINT1': [0, 1, 4, 5, 2, 3],
+  '7POINT1': [0, 1, 4, 5, 2, 3, 6, 7],
+  'QUAD': [0, 1, 2, 3],
+  '2POINT1_AS_51': [0, 1, -1, -1, -1, 2],
+};
+
+export interface HalOverlayPlan {
+  targets: HalOverlayTarget[];
+  bindMountedPaths: string[];
+  requiresNsenter: boolean;
+  rollbackCommand: string;
+  pcmNode: string;
+}
+
+/**
+ * Monta o plano de instalação do HAL v4 (o mesmo que o app executa via su/ADB).
+ * O `/vendor` é EROFS, então nada é escrito nele: apenas `mount -o bind`.
+ */
+export function buildHalOverlayPlan(pcmNode: string): HalOverlayPlan {
+  const bindMountedPaths = HAL_OVERLAY_TARGETS.map((t) => t.vendorPath);
+  return {
+    targets: HAL_OVERLAY_TARGETS,
+    bindMountedPaths,
+    requiresNsenter: true,
+    rollbackCommand: bindMountedPaths.map((p) => `umount ${p}`).join(' && '),
+    pcmNode,
+  };
+}
+
+export function buildHalOverlayScript(pcmNode: string, restartAudioServer = true): string {
+  const plan = buildHalOverlayPlan(pcmNode);
+  return [
+    '# AudioSelector TV v4.0 — HAL próprio de 8 canais (bind-mount sobre /vendor EROFS)',
+    'STAGE=/data/vendor/audio',
+    'mkdir -p $STAGE',
+    ...plan.targets.map((t) => `chcon ${t.selinuxContext} ${t.stageFile}`),
+    ...plan.targets.map(
+      (t) => `mountpoint -q ${t.vendorPath} || mount -o bind ${t.stageFile} ${t.vendorPath}`,
+    ),
+    `setprop persist.audioselector.hdmi.pcm ${pcmNode}`,
+    `setprop persist.audio.hdmi.multichannel true`,
+    ...(restartAudioServer ? ['setprop ctl.restart vendor.audio-hal'] : []),
+    'dumpsys media.audio_flinger | grep -c "AudioSelector NP14"',
+  ].join('\n');
 }

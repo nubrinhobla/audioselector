@@ -4,6 +4,8 @@ import br.com.audioselector.tv.domain.model.AlsaHdmiNode
 import br.com.audioselector.tv.domain.model.AudioFormatStatus
 import br.com.audioselector.tv.domain.model.AudioOutputSink
 import br.com.audioselector.tv.domain.model.CodecStackMode
+import br.com.audioselector.tv.domain.model.HalOverlayResult
+import br.com.audioselector.tv.domain.model.HalOverlayStatus
 import br.com.audioselector.tv.domain.model.HalPcmBitDepth
 import br.com.audioselector.tv.domain.model.NexusPlayer14Diagnostics
 import br.com.audioselector.tv.domain.model.PassthroughPolicy
@@ -37,6 +39,18 @@ interface TvAudioEngine {
         bitDepth: HalPcmBitDepth,
         restartAudioServer: Boolean = true,
     ): Boolean
+
+    /**
+     * Instala (via root/ADB) o HAL próprio de 8 canais sobre `/vendor`
+     * (bind-mount em EROFS), reinicia `vendor.audio-hal` e confirma o carregamento.
+     */
+    suspend fun installHalOverlay(node: AlsaHdmiNode? = null): HalOverlayResult
+
+    /** Remove o bind-mount e restaura o HAL/política originais do vendor. */
+    suspend fun uninstallHalOverlay(): HalOverlayResult
+
+    /** Estado atual do overlay (lido de /proc/self/mounts e do dump do AudioFlinger). */
+    fun getHalOverlayStatus(): HalOverlayStatus
 
     suspend fun playChannelTestTone(channel: SpeakerChannel, durationMs: Long = 1400L)
 }

@@ -33,7 +33,7 @@ jobs:
           SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager | head -n 1)
           echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -59,27 +59,27 @@ jobs:
           fi
           gh release delete build-diag --yes --cleanup-tag >/dev/null 2>&1 || true
           mkdir -p dist-apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-v3.0-NP14-AMD-x86_64-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-v3.0-NP14-AMD-x86_64-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-v4.0-NP14-AMD-x86_64-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-v4.0-NP14-AMD-x86_64-release.apk
           ls -lh dist-apk/
 
       - name: Upload Android TV APKs Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AudioSelectorTV-v3.0-NP14-AMD-x86_64-APK
+          name: AudioSelectorTV-v4.0-NP14-AMD-x86_64-APK
           path: dist-apk/*.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.0.0-np14"
+          TAG="v4.0.0-np14"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apk/*.apk --clobber
           else
             gh release create "$TAG" dist-apk/*.apk \
-              --title "AudioSelector TV v3.0.0 — Correção Root/ALSA + AMD Radeon Dual-HAL (NP14 x86_64)" \
-              --notes "v3.0.0 com leitura direta de /proc/asound (sem exigir su prévio), Ponte ADB Root Local (127.0.0.1:5555) + su multi-caminho, e configuração dupla dos dois HALs de áudio do LineageOS 21 x86_64 (audio.hdmi.x86 persist.audio.hdmi.* + audio.primary.x86 hal.audio.out.hdmi) otimizada para placas AMD Radeon."
+              --title "AudioSelector TV v4.0.0 — HAL próprio 8ch LPCM + IEC61937 via bind-mount (NP14 x86_64)" \
+              --notes "v4.0.0 substitui o HAL de áudio do vendor (que é estéreo fixo: out_get_channels() sempre retorna AUDIO_CHANNEL_OUT_STEREO) por um HAL C próprio de 8 canais, instalado por bind-mount sobre /vendor/lib{,64}/hw/audio.primary.x86.so e sobre /vendor/etc/audio_policy_configuration.xml (o /vendor do LineageOS 21 x86_64 é EROFS). Inclui: HAL v4 com mixing estéreo + LPCM direto 5.1/7.1 + bitstream IEC61937 (AC-3/E-AC-3/Dolby Atmos JOC/DTS/DTS-HD, 2ch e 8ch HBR até 192 kHz), reordenação Android -> ALSA (sound/hda/hdmi_chmap.c), programação do IEC958 Playback Default/Switch antes do PREPARE (exigido pelo patch_atihdmi), política audio_policy_configuration 7.0 com HDMI Out anexado como saída padrão, perfis direct_pcm/hdmi_bitstream, encodedFormats e <surroundSound>, rollback automático caso o HAL não carregue e reaplicação do bind-mount em cada boot."
           fi
 
   tv-simulator-test:

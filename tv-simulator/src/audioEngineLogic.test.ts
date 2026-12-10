@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALSA_GPU_NODE_PRESETS,
+  buildHalOverlayPlan,
+  buildHalOverlayScript,
   buildNexusPlayer14RootScript,
+  HAL_SURROUND_CHANNEL_MAP,
   evaluateFormatStatuses,
   SURROUND_FORMATS,
 } from './audioEngineLogic';
@@ -34,5 +37,36 @@ describe('audioEngineLogic — Nexus Player 14 (LineageOS 21.0 x86_64)', () => {
     expect(script.rootScript).toContain('setprop persist.audio.hdmi.device 7');
     expect(script.rootScript).toContain('setprop persist.audio.hdmi.multichannel true');
     expect(script.rootScript).toContain('setprop hal.audio.out.hdmi pcmC1D7p');
+  });
+});
+
+describe('v4.0 — HAL próprio (bind-mount sobre /vendor EROFS)', () => {
+  it('gera script com chcon, bind-mount do HAL 32/64-bit e da política 7.0', () => {
+    const script = buildHalOverlayScript('pcmC1D7p');
+
+    expect(script).toContain('chcon u:object_r:vendor_hal_file:s0 /data/vendor/audio/libaudio_hal_np14.so');
+    expect(script).toContain(
+      'mount -o bind /data/vendor/audio/libaudio_hal_np14.so /vendor/lib/hw/audio.primary.x86.so',
+    );
+    expect(script).toContain(
+      'mount -o bind /data/vendor/audio/libaudio_hal_np14_64.so /vendor/lib64/hw/audio.primary.x86.so',
+    );
+    expect(script).toContain(
+      'mount -o bind /data/vendor/audio/audio_policy_configuration_np14.xml /vendor/etc/audio_policy_configuration.xml',
+    );
+    expect(script).toContain('setprop persist.audioselector.hdmi.pcm pcmC1D7p');
+    expect(script).toContain('setprop ctl.restart vendor.audio-hal');
+    expect(script).toContain('AudioSelector NP14');
+  });
+
+  it('mantém a ordem de canais Android -> ALSA do hdmi_chmap.c', () => {
+    expect(HAL_SURROUND_CHANNEL_MAP['5POINT1']).toEqual([0, 1, 4, 5, 2, 3]);
+    expect(HAL_SURROUND_CHANNEL_MAP['7POINT1']).toEqual([0, 1, 4, 5, 2, 3, 6, 7]);
+  });
+
+  it('monta o alvo de rollback com os três bind-mounts', () => {
+    const plan = buildHalOverlayPlan('pcmC1D3p');
+    expect(plan.bindMountedPaths).toHaveLength(3);
+    expect(plan.rollbackCommand).toContain('umount /vendor/etc/audio_policy_configuration.xml');
   });
 });

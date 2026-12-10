@@ -4,6 +4,81 @@ Aplicativo utilitário de sistema feito sob medida para o **Nexus Player 14 Andr
 
 ---
 
+## v4.0.0 — HAL de áudio próprio (é isto que finalmente libera 5.1/7.1 e Bitstream)
+
+Até a v3.0.0 o app só reconfigurava propriedades e a política do Android. O sintoma
+continuava o mesmo: o menu de formatos do Android TV e **todos** os apps (Kodi, VLC,
+Stremio, Plex, Netflix, YouTube) só enxergavam **2.0 PCM**. A causa raiz está no HAL
+de áudio do vendor:
+
+```c
+/* android-generic/platform_hardware_libaudio — hal/audio_hw.c (stock) */
+static uint32_t out_get_channels(const struct audio_stream *stream)
+{
+    return AUDIO_CHANNEL_OUT_STEREO;   /* sempre 2 canais, ignorando o ELD/EDID */
+}
+```
+
+Com isso o `AudioPolicyManager` monta um único perfil de saída de 2 canais e o
+`AudioFlinger` faz downmix de tudo antes de chegar ao `snd_pcm`.
+
+A v4.0.0 instala um HAL C próprio (`libaudio_hal_np14.so`, ~2.100 linhas em
+`app/src/main/cpp/`) que implementa `audio_hw_device` + `audio_stream_out` para o
+HIDL 7.1 do LineageOS 21:
+
+- **`get_channels_mask()` real** (2.0 → 7.1, mapeado para o `hdmi_chmap.c` do kernel:
+  `5.1 = FL,FR,RL,RR,FC,LFE`, `7.1 = FL,FR,RBL,RBR,FC,LFE,RSL,RSR`);
+- **mixing estéreo/multicanal por software** (converte qualquer `channel_mask` do
+  Android para o layout suportado pelo receptor, com `-1` = canal descartado);
+- **passthrough IEC61937** em `DIRECT`: devolve `-EINVAL` para AC-3/E-AC-3/DTS/HBR de
+  propósito, para o `AudioFlinger` cair no caminho `SpdifStreamOut` (PCM 16-bit estéreo
+  com `AUDIO_OUTPUT_FLAG_IEC958_NONAUDIO` e taxa ×1/×4) — é esse caminho que embrulha
+  o bitstream corretamente; aceitar o formato cru quebra o `openDirectOutput`;
+- **IEC958 programado antes do `PREPARE`** (`Playback Default` + `Playback Switch`),
+  exigido pelo `patch_atihdmi` do kernel para ligar o bit non-PCM;
+- **política `audio_policy_configuration` 7.0 própria**: `HDMI Out` em
+  `<attachedDevices>`/`<defaultOutputDevice>`, mixPorts `primary output` (PRIMARY),
+  `direct_pcm` (DIRECT_PCM) e `hdmi_bitstream` (DIRECT), `encodedFormats`
+  `AC3 E_AC3 E_AC3_JOC DTS DTS_HD DTS_HD_MA IEC61937` e `<surroundSound>` inline.
+  (TrueHD/`DOLBY_TRUEHD` fica fora: o `SPDIFEncoder` do Android 14 não tem packer MAT.)
+
+### Como o HAL é instalado se o `/vendor` é EROFS
+
+O `BoardConfig.mk` do `device/generic/x86_64_tv` usa `USE_EROFS := 1`, portanto nada é
+escrito em `/vendor`. O `HalOverlayInstaller` executa, via `su` (ou pela Ponte ADB
+local `127.0.0.1:5555`):
+
+1. copia as duas ABIs (`libaudio_hal_np14.so` x86 **e** x86_64 — o serviço
+   `vendor.audio-hal` é `prefer32`) e o XML da política para `/data/vendor/audio`;
+   a ABI x86 é extraída do próprio APK, porque o `PackageManager` só extrai a primária;
+2. guarda uma cópia do HAL/política originais (`stock.*`) — só na primeira vez;
+3. aplica `chmod 0644`, `chown root:root` e o contexto SELinux
+   (`u:object_r:vendor_hal_file:s0` / `u:object_r:vendor_configs_file:s0`);
+4. faz `mount -o bind` sobre `/vendor/lib{,64}/hw/audio.primary.x86.so` e
+   `/vendor/etc/audio_policy_configuration.xml` (com `nsenter -t 1 -m` quando o bind
+   não aparece no namespace do `init`);
+5. `setprop ctl.restart vendor.audio-hal` e confirma a assinatura
+   `AudioSelector NP14` no `dumpsys media.audio_flinger` (6 tentativas × 2 s);
+6. **rollback automático**: se o HAL não carregar, desmonta tudo, religa o HAL original
+   e devolve `NP14_RESTORED_OK` — o aparelho nunca fica sem áudio.
+
+O bind-mount some a cada boot (é estado de kernel), então o `AlsaHdmiBootReceiver`
+reaplica o overlay no `BOOT_COMPLETED` quando `hal_overlay_installed = true`.
+
+### Validando o resultado
+
+No próprio app, o cartão **“0. HAL v4 Próprio”** mostra o estágio
+(`Não instalado` → `Bibliotecas copiadas` → `Bind-mount aplicado` → `HAL v4 carregado`),
+os bind-mounts lidos de `/proc/self/mounts`, o contexto SELinux e os formatos que o
+`AudioFlinger` passou a reportar. Pelo ADB:
+
+```bash
+adb shell dumpsys media.audio_flinger | grep -A8 "AudioSelector NP14"
+adb shell dumpsys media.audio_policy  | grep -E "direct_pcm|hdmi_bitstream|HDMI Out"
+```
+
+---
+
 ## Por que um App Específico para o Nexus Player 14 (LineageOS 21 x86_64)?
 
 Ao inspecionar o código-fonte do HAL de áudio usado na sua ISO (`android-generic/platform_hardware_libaudio/hal/audio_hw.c` e `LineageOS-TV-x86/android_device_generic_x86_64_tv/init.sh`), identificamos **4 gargalos reais** que impedem o áudio multicanal/Atmos no PC ligado via HDMI:

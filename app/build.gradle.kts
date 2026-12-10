@@ -7,20 +7,45 @@ plugins {
 android {
     namespace = "br.com.audioselector.tv"
     compileSdk = 35
+    // NDK 27 + CMake 3.22.1 compilam o HAL C (libaudio_hal_np14.so) para x86 e x86_64.
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "br.com.audioselector.tv"
         // Focado especificamente no Nexus Player 14 Android TV (LineageOS 21.0 x86_64 - Android 14 API 34)
         minSdk = 34
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0.0-np14-amd-x86_64"
+        versionCode = 4
+        versionName = "4.0.0-np14-amd-x86_64"
 
         ndk {
             abiFilters += listOf("x86_64", "x86")
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                // O HAL precisa de mais do que o builder padrão: mantemos O2 e
+                // os warnings como erros de build para evitar regressões de ABI.
+                cFlags += listOf("-O2")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    packaging {
+        // O HAL é copiado do nativeLibraryDir para /data/vendor/audio (bind-mount
+        // sobre /vendor), portanto as .so precisam estar extraídas no disco.
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {

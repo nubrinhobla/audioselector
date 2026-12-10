@@ -5,6 +5,9 @@ import br.com.audioselector.tv.domain.model.AlsaHdmiNode
 import br.com.audioselector.tv.domain.model.AudioFormatStatus
 import br.com.audioselector.tv.domain.model.AudioOutputSink
 import br.com.audioselector.tv.domain.model.CodecStackMode
+import br.com.audioselector.tv.domain.model.HalOverlayResult
+import br.com.audioselector.tv.domain.model.HalOverlayStage
+import br.com.audioselector.tv.domain.model.HalOverlayStatus
 import br.com.audioselector.tv.domain.model.HalPcmBitDepth
 import br.com.audioselector.tv.domain.model.NexusPlayer14Diagnostics
 import br.com.audioselector.tv.domain.model.PassthroughPolicy
@@ -109,6 +112,42 @@ class AudioSelectorViewModelTest {
         assertTrue(fakeEngine.testedChannels.contains(SpeakerChannel.LOW_FREQUENCY))
     }
 
+    @Test
+    fun `installHalOverlay monta o HAL v4 e atualiza o estagio para HAL_LOADED`() = runTest {
+        val fakeEngine = FakeNexusPlayer14AudioEngine()
+        val viewModel = AudioSelectorViewModel(fakeEngine, ioDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        assertEquals(HalOverlayStage.NOT_INSTALLED, viewModel.uiState.value.halOverlayStatus.stage)
+
+        viewModel.installHalOverlay()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, fakeEngine.halInstallCount)
+        assertEquals(HalOverlayStage.HAL_LOADED, state.halOverlayStatus.stage)
+        assertTrue(state.halOverlayStatus.isLibraryMounted)
+        assertTrue(state.halOverlayStatus.isPolicyMounted)
+        assertTrue(state.halOverlayLog.orEmpty().contains("NP14_HAL_LOADED_OK"))
+        assertEquals(false, state.isInstallingHal)
+    }
+
+    @Test
+    fun `uninstallHalOverlay volta o estagio para NOT_INSTALLED e restaura o HAL original`() = runTest {
+        val fakeEngine = FakeNexusPlayer14AudioEngine()
+        val viewModel = AudioSelectorViewModel(fakeEngine, ioDispatcher = testDispatcher)
+        advanceUntilIdle()
+
+        viewModel.installHalOverlay()
+        advanceUntilIdle()
+        viewModel.uninstallHalOverlay()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, fakeEngine.halUninstallCount)
+        assertEquals(HalOverlayStage.NOT_INSTALLED, state.halOverlayStatus.stage)
+    }
+
     private class FakeNexusPlayer14AudioEngine : TvAudioEngine {
         private var currentPolicy = PassthroughPolicy.AUTO_HDMI_EDID
         private var codecStack = CodecStackMode.HYBRID_AUTO
@@ -116,6 +155,9 @@ class AudioSelectorViewModelTest {
         private val manualEnabled = mutableSetOf(SurroundFormatSpec.PCM_2_0.id)
         var routedAlsaNode: String? = null
         val testedChannels = mutableListOf<SpeakerChannel>()
+        var halInstallCount = 0
+        var halUninstallCount = 0
+        private var halStatus: HalOverlayStatus = HalOverlayStatus.NOT_INSTALLED
 
         override fun getNexusPlayerDiagnostics(): NexusPlayer14Diagnostics {
             return NexusPlayer14Diagnostics(
@@ -242,6 +284,48 @@ class AudioSelectorViewModelTest {
             routedAlsaNode = node.pcmNodeName
             return true
         }
+
+        override suspend fun installHalOverlay(node: AlsaHdmiNode?): HalOverlayResult {
+            halInstallCount++
+            routedAlsaNode = node?.pcmNodeName ?: routedAlsaNode
+            halStatus = HalOverlayStatus(
+                stage = HalOverlayStage.HAL_LOADED,
+                libraryBindMounts = listOf(
+                    "/data/vendor/audio/libaudio_hal_np14.so /vendor/lib/hw/audio.primary.x86.so ext4 rw 0 0",
+                    "/data/vendor/audio/libaudio_hal_np14_64.so /vendor/lib64/hw/audio.primary.x86.so ext4 rw 0 0",
+                ),
+                policyBindMount = "/data/vendor/audio/audio_policy_configuration_np14.xml " +
+                    "/vendor/etc/audio_policy_configuration.xml ext4 rw 0 0",
+                stagedLibraries = listOf("libaudio_hal_np14.so", "libaudio_hal_np14_64.so"),
+                halDumpSignature = "AudioSelector NP14 HAL (8ch LPCM + IEC61937)",
+                surroundFormatsReported = listOf("AUDIO_FORMAT_AC3", "AUDIO_FORMAT_E_AC3", "AUDIO_FORMAT_DTS"),
+                selinuxContexts = "u:object_r:vendor_hal_file:s0 libaudio_hal_np14.so",
+                detail = "HAL v4 confirmado pelo AudioFlinger.",
+            )
+            return HalOverlayResult(
+                success = true,
+                stage = HalOverlayStage.HAL_LOADED,
+                logLines = listOf("MOUNT_PHASE=1", "NP14_MOUNTED_OK", "NP14_HAL_LOADED_OK", "DONE"),
+                halLoaded = true,
+                rolledBack = false,
+                messagePtBr = "HAL v4 ativo: 8 canais LPCM + IEC61937.",
+            )
+        }
+
+        override suspend fun uninstallHalOverlay(): HalOverlayResult {
+            halUninstallCount++
+            halStatus = HalOverlayStatus.NOT_INSTALLED
+            return HalOverlayResult(
+                success = true,
+                stage = HalOverlayStage.NOT_INSTALLED,
+                logLines = listOf("NP14_RESTORED_OK"),
+                halLoaded = false,
+                rolledBack = false,
+                messagePtBr = "Overlay removido.",
+            )
+        }
+
+        override fun getHalOverlayStatus(): HalOverlayStatus = halStatus
 
         override suspend fun playChannelTestTone(channel: SpeakerChannel, durationMs: Long) {
             testedChannels.add(channel)
