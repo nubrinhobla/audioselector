@@ -69,10 +69,18 @@ jobs:
           for APK in dist-apk/*.apk; do
             echo "== $APK"
             LIST=$(unzip -l "$APK")
-            echo "$LIST" | grep -E "lib/(x86|x86_64)/libaudio_hal_np14\.so" || {
-              echo "::error file=$APK::libaudio_hal_np14.so ausente em uma das ABIs"; exit 1; }
+            for ABI in x86 x86_64; do
+              echo "$LIST" | grep -E "lib/$ABI/libaudio_hal_np14\.so$" || {
+                echo "::error file=$APK::libaudio_hal_np14.so ausente na ABI $ABI"; exit 1; }
+            done
             echo "$LIST" | grep -q "assets/audio_policy_configuration_np14.xml" || {
               echo "::error file=$APK::assets/audio_policy_configuration_np14.xml ausente"; exit 1; }
+            {
+              echo "### $APK"
+              echo '```'
+              echo "$LIST" | grep -E "lib/(x86|x86_64)/libaudio_hal_np14\.so|audio_policy_configuration_np14"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" \
               | grep -E "^package: name=|^native-code" || true
           done
