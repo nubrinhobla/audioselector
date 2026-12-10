@@ -113,7 +113,14 @@ Ao inspecionar o código-fonte do HAL de áudio usado na sua ISO (`android-gener
 Localmente com JDK 17 + Android SDK 35:
 
 ```bash
-gradle assembleDebug testDebugUnitTest
+# Requer NDK 27.2.12479018 + CMake 3.22.1 (o CI instala via sdkmanager)
+gradle assembleDebug assembleRelease testDebugUnitTest
+```
+
+O HAL em C pode ser validado sem NDK, apenas com `gcc`:
+
+```bash
+tools/check-hal-syntax.sh     # gcc -fsyntax-only usando os shims de tools/abi-refs
 ```
 
 Ou automaticamente via GitHub Actions (`.github/workflows/ci.yml`), que gera o artefato **`AudioSelectorTV-debug-apk`** pronto para instalar no seu Nexus Player 14.
