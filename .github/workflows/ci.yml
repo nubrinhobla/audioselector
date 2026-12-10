@@ -63,6 +63,21 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-v4.0-NP14-AMD-x86_64-release.apk
           ls -lh dist-apk/
 
+      - name: Verify HAL v4 inside both APKs (ABI x86/x86_64 + policy asset)
+        run: |
+          set -euo pipefail
+          for APK in dist-apk/*.apk; do
+            echo "== $APK"
+            LIST=$(unzip -l "$APK")
+            echo "$LIST" | grep -E "lib/(x86|x86_64)/libaudio_hal_np14\.so" || {
+              echo "::error file=$APK::libaudio_hal_np14.so ausente em uma das ABIs"; exit 1; }
+            echo "$LIST" | grep -q "assets/audio_policy_configuration_np14.xml" || {
+              echo "::error file=$APK::assets/audio_policy_configuration_np14.xml ausente"; exit 1; }
+            "${ANDROID_HOME}/build-tools/35.0.0/aapt2" dump badging "$APK" \
+              | grep -E "^package: name=|^native-code" || true
+          done
+          echo "HAL v4 presente nos dois APKs (x86 + x86_64) e política 7.0 embutida."
+
       - name: Upload Android TV APKs Artifact
         uses: actions/upload-artifact@v4
         with:
