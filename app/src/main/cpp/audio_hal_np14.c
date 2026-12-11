@@ -1023,6 +1023,10 @@ static int out_standby(struct audio_stream *stream)
 static int out_dump(const struct audio_stream *stream, int fd)
 {
     const struct np14_stream_out *out = (const struct np14_stream_out *)stream;
+    /* AudioFlinger só dumpa STREAMS (out_dump), não o audio_hw_device: esta linha é
+     * a assinatura que o instalador do APK procura em `dumpsys media.audio_flinger`
+     * para confirmar que o HAL v4 (e não o estéreo do vendor) está carregado. */
+    dprintf(fd, "AudioSelector NP14 HAL (8ch LPCM + IEC61937)\n");
     dprintf(fd,
             "  NP14 stream: node=%s rate=%u in_channels=%u out_channels=%u format=%#x "
             "direct=%d nonaudio=%d frames=%llu\n",

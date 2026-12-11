@@ -140,6 +140,10 @@ data class HalOverlayStatus(
     val surroundFormatsReported: List<String>,
     val selinuxContexts: String,
     val detail: String,
+    /** Houve root/ADB nesta leitura? Sem root o bind-mount do init nao e visivel. */
+    val rootAvailable: Boolean = false,
+    /** Ultimo log persistido da instalacao (sobrevive ao restart do app). */
+    val lastLogTail: String = "",
 ) {
     val isLibraryMounted: Boolean
         get() = libraryBindMounts.isNotEmpty()
@@ -158,7 +162,8 @@ data class HalOverlayStatus(
             HalOverlayStage.FAILED ->
                 "Instalação falhou; o HAL estéreo original continua no lugar"
             HalOverlayStage.NOT_INSTALLED ->
-                "Nenhum overlay instalado — HDMI limitado a 2.0 PCM pelo HAL original"
+                if (rootAvailable) "Nenhum overlay instalado — HDMI limitado a 2.0 PCM pelo HAL original"
+                else "Estado desconhecido sem root/ADB — HDMI ainda no HAL estéreo original (2.0)"
         }
 
     companion object {

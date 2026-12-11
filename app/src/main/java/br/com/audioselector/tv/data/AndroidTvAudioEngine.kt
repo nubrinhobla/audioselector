@@ -24,6 +24,7 @@ import br.com.audioselector.tv.domain.model.SurroundFormatSpec
 import br.com.audioselector.tv.domain.repository.TvAudioEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -328,25 +329,58 @@ class AndroidTvAudioEngine(
     override suspend fun installHalOverlay(node: AlsaHdmiNode?): HalOverlayResult {
         val pcmNode = node?.pcmNodeName ?: prefs.getString(KEY_SAVED_ALSA_PCM_NODE, null)
         val result = halInstaller.install(pcmNode, restartAudioServer = true)
+        persistHalOverlayResult(result)
+
+        if (result.success) {
+            writeAndroid14SurroundSettings(PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS)
+        }
+        val path = halLogFilePath
+        return if (path != null) result.copy(messagePtBr = result.messagePtBr + "\nLog: " + path) else result
+    }
+
+    /** Guarda o resultado (prefs + arquivo de log facil de abrir/enviar). */
+    private fun persistHalOverlayResult(result: HalOverlayResult) {
         prefs.edit()
             .putBoolean(KEY_HAL_OVERLAY_INSTALLED, result.success)
             .putString(KEY_HAL_OVERLAY_LAST_LOG, result.logLines.joinToString("\n").take(4000))
             .apply()
 
-        if (result.success) {
-            writeAndroid14SurroundSettings(PassthroughPolicy.FORCE_ALL_SOURCE_FORMATS)
+        runCatching {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            File(dir, "hal_v4_ultimo_log.txt").writeText(
+                buildString {
+                    appendLine("AudioSelector TV v4.0 — HAL v4 (${Build.MODEL})")
+                    appendLine("Data: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+                    appendLine("Sucesso: ${result.success} • Estágio: ${result.stage} • HAL carregado: ${result.halLoaded} • Rollback: ${result.rolledBack}")
+                    appendLine("Mensagem: ${result.messagePtBr}")
+                    appendLine("--- LOG ---")
+                    result.logLines.forEach { appendLine(it) }
+                }
+            )
         }
-        return result
+        halLogFilePath = runCatching {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            File(dir, "hal_v4_ultimo_log.txt").absolutePath
+        }.getOrNull()
     }
+
+    /** Caminho do ultimo log do HAL v4 (para o usuario abrir/enviar). */
+    @Volatile
+    var halLogFilePath: String? = null
+        private set
 
     override suspend fun uninstallHalOverlay(): HalOverlayResult {
         val result = halInstaller.uninstall()
+        persistHalOverlayResult(result)
+        // Depois do persist (que grava o log): o overlay NAO deve ser reaplicado no boot.
         prefs.edit().putBoolean(KEY_HAL_OVERLAY_INSTALLED, false).apply()
-        return result
+        val path = halLogFilePath
+        return if (path != null) result.copy(messagePtBr = result.messagePtBr + "\nLog: " + path) else result
     }
 
     override fun getHalOverlayStatus(): HalOverlayStatus =
         halInstaller.readStatus(withDump = rootController.hasCachedRoot())
+            .copy(lastLogTail = prefs.getString(KEY_HAL_OVERLAY_LAST_LOG, "").orEmpty().take(2500))
 
     override suspend fun playChannelTestTone(channel: SpeakerChannel, durationMs: Long) {
         withContext(Dispatchers.IO) {

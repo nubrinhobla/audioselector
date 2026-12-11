@@ -79,6 +79,7 @@ class AudioSelectorViewModel(
                     formatStatuses = snapshot.statuses,
                     hasSecurePermission = snapshot.hasPerm,
                     halOverlayStatus = snapshot.halStatus,
+                    halOverlayLog = snapshot.halStatus.lastLogTail.takeIf { it.isNotBlank() },
                     statusBannerMessage = "Escaneamento concluído: ${snapshot.diag.alsaHdmiNodes.size} saídas ALSA detectadas • ${snapshot.diag.suDiagnosticDetail}"
                 )
             }
@@ -161,6 +162,8 @@ class AudioSelectorViewModel(
                     formatStatuses = snap.statuses,
                     hasSecurePermission = snap.hasPerm,
                     halOverlayStatus = snap.halStatus,
+                    halOverlayLog = snap.halStatus.lastLogTail.takeIf { it.isNotBlank() }
+                        ?: it.halOverlayLog,
                     statusBannerMessage = msgWithHal,
                 )
             }

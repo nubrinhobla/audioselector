@@ -251,6 +251,27 @@ fun TvAudioDashboardScreen(
 
                         Text(text = hal.detail, color = TvTextSecondary, fontSize = 12.sp)
 
+                        // Sem root/ADB o app não consegue montar nem ler o namespace do init:
+                        // o estado acima é "desconhecido", não "sem overlay".
+                        if (!hal.rootAvailable) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF3B1D0A))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = "SEM ROOT/ADB ATIVO: o bind-mount em /vendor não pode ser feito " +
+                                        "e o estado real não pode ser lido (o card fica em 'desconhecido'). " +
+                                        "Abra 'Opções Desenvolvedor' e ligue a Depuração por Rede (5555) ou o Acesso Root.",
+                                    color = Color(0xFFFDE68A),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+
                         if (hal.libraryBindMounts.isNotEmpty()) {
                             Text(
                                 text = "Bind-mounts: " + hal.libraryBindMounts.joinToString("  •  "),

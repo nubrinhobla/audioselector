@@ -27,6 +27,9 @@ import java.util.concurrent.TimeUnit
 class RootX86AudioController {
 
     private var cachedSuPath: String? = null
+    /** Backend validado na sessao; a Ponte ADB nao preenche `cachedSuPath`. */
+    @Volatile
+    private var cachedBackend: RootAccessBackend? = null
     @Volatile
     var lastCommandLog: String = "Aguardando execução..."
         private set
@@ -57,6 +60,7 @@ class RootX86AudioController {
             val resStdin = execProcessWithStdin(listOf(bin), "id\nexit\n", timeoutSec = 6)
             if (resStdin.stdout.contains("uid=0")) {
                 cachedSuPath = bin
+                cachedBackend = RootAccessBackend.SU_BINARY
                 return PrivilegeProbe(
                     backend = RootAccessBackend.SU_BINARY,
                     suPath = bin,
@@ -68,6 +72,7 @@ class RootX86AudioController {
             val resZero = execProcessArgs(listOf(bin, "0", "sh", "-c", "id"), timeoutSec = 5)
             if (resZero.stdout.contains("uid=0")) {
                 cachedSuPath = "$bin:0"
+                cachedBackend = RootAccessBackend.SU_BINARY
                 return PrivilegeProbe(
                     backend = RootAccessBackend.SU_BINARY,
                     suPath = "$bin:0",
@@ -81,8 +86,9 @@ class RootX86AudioController {
         }
 
         // 2. Fallback automático para Ponte ADB Local (LineageOS 21 userdebug vem com binário `/system/bin/adb`!)
-        val adbCheck = tryLocalLoopbackAdb("id")
+        val adbCheck = tryLocalLoopbackAdb("id", timeoutSec = 8L)
         if (adbCheck.exitCode == 0 && (adbCheck.stdout.contains("uid=0") || adbCheck.stdout.contains("uid=2000"))) {
+            cachedBackend = RootAccessBackend.LOCAL_ADB_ROOT
             return PrivilegeProbe(
                 backend = RootAccessBackend.LOCAL_ADB_ROOT,
                 suPath = null,
@@ -92,6 +98,7 @@ class RootX86AudioController {
 
         // 3. Permissão WRITE_SECURE_SETTINGS já concedida
         if (hasWriteSecurePerm) {
+            cachedBackend = RootAccessBackend.WRITE_SECURE_SETTINGS
             return PrivilegeProbe(
                 backend = RootAccessBackend.WRITE_SECURE_SETTINGS,
                 suPath = null,
@@ -104,6 +111,7 @@ class RootX86AudioController {
         } else {
             "su recusou (${errors.first()}). Verifique o gerenciador Root / Opções do Desenvolvedor."
         }
+        cachedBackend = RootAccessBackend.UNPRIVILEGED
         return PrivilegeProbe(
             backend = RootAccessBackend.UNPRIVILEGED,
             suPath = null,
@@ -410,8 +418,16 @@ class RootX86AudioController {
     fun execPrivileged(script: String, timeoutSec: Long = 20L): ShellResult =
         runPrivilegedCommand(script.trimIndent(), timeoutSec)
 
-    /** `true` quando um binario `su` (ou a ponte ADB local) ja foi validado nesta sessao. */
-    fun hasCachedRoot(): Boolean = cachedSuPath != null
+    /**
+     * `true` quando ha um caminho privilegiado validado nesta sessao (`su` OU a
+     * Ponte ADB local). Antes disso retornava `false` para a Ponte ADB, o que
+     * fazia o cartao do HAL v4 achar que nunca havia root.
+     */
+    fun hasCachedRoot(): Boolean =
+        cachedSuPath != null || cachedBackend == RootAccessBackend.LOCAL_ADB_ROOT
+
+    /** Backend privilegiado ja validado (ou `UNPRIVILEGED`). */
+    fun cachedPrivilegeBackend(): RootAccessBackend = cachedBackend ?: RootAccessBackend.UNPRIVILEGED
 
     private fun runPrivilegedCommand(script: String, timeoutSec: Long = 12L): ShellResult {
         val currentSu = cachedSuPath
@@ -422,6 +438,11 @@ class RootX86AudioController {
             } else {
                 execProcessWithStdin(listOf(currentSu), "$script\nexit\n", timeoutSec = timeoutSec)
             }
+        }
+
+        // Ponte ADB já validada nesta sessão: vai direto nela (evita re-sondar su).
+        if (cachedBackend == RootAccessBackend.LOCAL_ADB_ROOT) {
+            return tryLocalLoopbackAdb(script, timeoutSec)
         }
 
         // Re-sonda todos os binários su
@@ -436,7 +457,7 @@ class RootX86AudioController {
         }
 
         if (probe.backend == RootAccessBackend.LOCAL_ADB_ROOT) {
-            return tryLocalLoopbackAdb(script)
+            return tryLocalLoopbackAdb(script, timeoutSec)
         }
 
         return ShellResult(-1, "", probe.detail)
@@ -446,7 +467,7 @@ class RootX86AudioController {
      * Usa o cliente `/system/bin/adb` nativo do LineageOS 21 x86_64 para conectar em `127.0.0.1:5555`
      * quando o usuário ativa "Depuração USB / Rede" nas Opções do Desenvolvedor.
      */
-    private fun tryLocalLoopbackAdb(remoteCommand: String): ShellResult {
+    private fun tryLocalLoopbackAdb(remoteCommand: String, timeoutSec: Long = 20L): ShellResult {
         val adbBin = listOf("/system/bin/adb", "/system/xbin/adb", "adb")
             .firstOrNull { !it.startsWith("/") || File(it).exists() } ?: return ShellResult(-1, "", "adb bin ausente")
 
@@ -456,7 +477,9 @@ class RootX86AudioController {
         execProcessArgs(listOf(adbBin, "connect", target), timeoutSec = 4)
         execProcessArgs(listOf(adbBin, "-s", target, "root"), timeoutSec = 4)
         execProcessArgs(listOf(adbBin, "connect", target), timeoutSec = 4)
-        return execProcessArgs(listOf(adbBin, "-s", target, "shell", remoteCommand), timeoutSec = 10)
+        // O comando remoto pode ser um script longo (bind-mount + poll do HAL):
+        // respeitamos o timeout pedido pelo chamador em vez dos 10s fixos antigos.
+        return execProcessArgs(listOf(adbBin, "-s", target, "shell", remoteCommand), timeoutSec = timeoutSec)
     }
 
     private fun execProcessWithStdin(cmd: List<String>, stdinScript: String, timeoutSec: Long): ShellResult {

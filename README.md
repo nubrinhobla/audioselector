@@ -4,7 +4,7 @@ Aplicativo utilitário de sistema feito sob medida para o **Nexus Player 14 Andr
 
 ---
 
-## v4.0.0 — HAL de áudio próprio (é isto que finalmente libera 5.1/7.1 e Bitstream)
+## v4.0.1 — HAL de áudio próprio (é isto que finalmente libera 5.1/7.1 e Bitstream)
 
 Até a v3.0.0 o app só reconfigurava propriedades e a política do Android. O sintoma
 continuava o mesmo: o menu de formatos do Android TV e **todos** os apps (Kodi, VLC,
@@ -75,6 +75,31 @@ os bind-mounts lidos de `/proc/self/mounts`, o contexto SELinux e os formatos qu
 ```bash
 adb shell dumpsys media.audio_flinger | grep -A8 "AudioSelector NP14"
 adb shell dumpsys media.audio_policy  | grep -E "direct_pcm|hdmi_bitstream|HDMI Out"
+```
+
+### Se o cartão continuar em "HAL estéreo original / 2.0"
+
+A v4.0.1 corrige a verificação (a v4.0.0 achava que o HAL não tinha carregado porque o
+`AudioFlinger` só dumpa *streams* — a assinatura agora sai no `out_dump`). Se ainda
+aparecer o HAL original, o cartão mostra **por quê**:
+
+| Mensagem | Causa | O que fazer |
+| --- | --- | --- |
+| "SEM ROOT/ADB ATIVO" | o app não tem `su` nem a ponte ADB | Opções do Desenvolvedor → Depuração por rede (5555) ou Acesso Root |
+| "O shell disponível não é root (uid 0)" | a ponte ADB conectou, mas `adb root` foi recusado | usar Magisk/KernelSU, ou build userdebug com `adb root` |
+| "Falha ao montar o HAL v4 em /vendor" | `mount -o bind` recusado (SELinux/EROFS) | ver o log do app (linha do erro) |
+| "audioserver não subiu" | política XML rejeitada | o app faz **rollback automático**; o áudio original volta |
+| "Bind-mount aplicado, mas o AudioFlinger não confirmou" | HAL carregou mas o dump não trouxe a assinatura | reinicie o aparelho; o boot reaplica o overlay |
+
+O log completo de cada tentativa fica em
+`/sdcard/Android/data/br.com.audioselector.tv/files/hal_v4_ultimo_log.txt`
+(e dentro do app, abaixo dos botões). Verificação manual por ADB:
+
+```bash
+adb shell "grep -c audio.primary /proc/1/mounts"                       # 3 = os três bind-mounts
+adb shell dumpsys media.audio_flinger | grep -E "AudioSelector NP14|NP14 stream"
+adb shell dumpsys media.audio_policy  | grep -E "direct_pcm|hdmi_bitstream"
+adb shell getprop init.svc.audioserver                                 # running
 ```
 
 ---
