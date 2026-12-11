@@ -59,8 +59,8 @@ jobs:
           fi
           gh release delete build-diag --yes --cleanup-tag >/dev/null 2>&1 || true
           mkdir -p dist-apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-v4.0.1-NP14-AMD-x86_64-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-v4.0.1-NP14-AMD-x86_64-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/AudioSelectorTV-v4.0.2-NP14-AMD-x86_64-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist-apk/AudioSelectorTV-v4.0.2-NP14-AMD-x86_64-release.apk
           ls -lh dist-apk/
 
       - name: Verify HAL v4 inside both APKs (ABI x86/x86_64 + policy asset)
@@ -89,20 +89,20 @@ jobs:
       - name: Upload Android TV APKs Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AudioSelectorTV-v4.0.1-NP14-AMD-x86_64-APK
+          name: AudioSelectorTV-v4.0.2-NP14-AMD-x86_64-APK
           path: dist-apk/*.apk
 
       - name: Publish GitHub Release with Direct APK Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v4.0.1-np14"
+          TAG="v4.0.2-np14"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apk/*.apk --clobber
           else
             gh release create "$TAG" dist-apk/*.apk \
-              --title "AudioSelector TV v4.0.1 — HAL próprio 8ch LPCM + IEC61937 (correções de instalação/verificação)" \
-              --notes "v4.0.1 corrige a INSTALAÇÃO e a VERIFICAÇÃO do HAL v4 da v4.0.0: (1) o AudioFlinger só dumpa streams, então a assinatura agora é impressa no out_dump — antes o app achava que o HAL não tinha carregado e revertia; (2) o status passa a ser lido via root em /proc/1/mounts, ls -Z /data/vendor/audio e dumpsys, em vez do namespace do app (que nunca via o bind-mount e mostrava 2.0); (3) a Ponte ADB local não é mais confundida com ausência de root e o timeout do adb shell (era fixo em 10 s) não mata mais o script; (4) detecção explícita de uid != 0 e de audioserver morto; (5) log salvo em arquivo. v4.0.0 substitui o HAL de áudio do vendor (que é estéreo fixo: out_get_channels() sempre retorna AUDIO_CHANNEL_OUT_STEREO) por um HAL C próprio de 8 canais, instalado por bind-mount sobre /vendor/lib{,64}/hw/audio.primary.x86.so e sobre /vendor/etc/audio_policy_configuration.xml (o /vendor do LineageOS 21 x86_64 é EROFS). Inclui: HAL v4 com mixing estéreo + LPCM direto 5.1/7.1 + bitstream IEC61937 (AC-3/E-AC-3/Dolby Atmos JOC/DTS/DTS-HD, 2ch e 8ch HBR até 192 kHz), reordenação Android -> ALSA (sound/hda/hdmi_chmap.c), programação do IEC958 Playback Default/Switch antes do PREPARE (exigido pelo patch_atihdmi), política audio_policy_configuration 7.0 com HDMI Out anexado como saída padrão, perfis direct_pcm/hdmi_bitstream, encodedFormats e <surroundSound>, rollback automático caso o HAL não carregue e reaplicação do bind-mount em cada boot."
+              --title "AudioSelector TV v4.0.2 — HAL próprio 8ch LPCM + IEC61937 (staging corrigido)" \
+              --notes "v4.0.2 corrige o staging do HAL: os caminhos de destino do cp e do mount estavam entre aspas SIMPLES, então o shell não expandia $STAGE — o log mostrava exatamente isso: cp: $STAGE/libaudio_hal_np14.so: No such file or directory (uid 0 confirmado, nada era montado e o HAL original permanecia em 2.0). Agora os caminhos são absolutos e interpolados em tempo de compilação, com diagnóstico de arquivo faltante (NP14_STAGE_MISSING) e de mount recusado (NP14_MOUNT_FAIL_*). v4.0.1 corrige a INSTALAÇÃO e a VERIFICAÇÃO do HAL v4 da v4.0.0: (1) o AudioFlinger só dumpa streams, então a assinatura agora é impressa no out_dump — antes o app achava que o HAL não tinha carregado e revertia; (2) o status passa a ser lido via root em /proc/1/mounts, ls -Z /data/vendor/audio e dumpsys, em vez do namespace do app (que nunca via o bind-mount e mostrava 2.0); (3) a Ponte ADB local não é mais confundida com ausência de root e o timeout do adb shell (era fixo em 10 s) não mata mais o script; (4) detecção explícita de uid != 0 e de audioserver morto; (5) log salvo em arquivo. v4.0.0 substitui o HAL de áudio do vendor (que é estéreo fixo: out_get_channels() sempre retorna AUDIO_CHANNEL_OUT_STEREO) por um HAL C próprio de 8 canais, instalado por bind-mount sobre /vendor/lib{,64}/hw/audio.primary.x86.so e sobre /vendor/etc/audio_policy_configuration.xml (o /vendor do LineageOS 21 x86_64 é EROFS). Inclui: HAL v4 com mixing estéreo + LPCM direto 5.1/7.1 + bitstream IEC61937 (AC-3/E-AC-3/Dolby Atmos JOC/DTS/DTS-HD, 2ch e 8ch HBR até 192 kHz), reordenação Android -> ALSA (sound/hda/hdmi_chmap.c), programação do IEC958 Playback Default/Switch antes do PREPARE (exigido pelo patch_atihdmi), política audio_policy_configuration 7.0 com HDMI Out anexado como saída padrão, perfis direct_pcm/hdmi_bitstream, encodedFormats e <surroundSound>, rollback automático caso o HAL não carregue e reaplicação do bind-mount em cada boot."
           fi
 
   tv-simulator-test:

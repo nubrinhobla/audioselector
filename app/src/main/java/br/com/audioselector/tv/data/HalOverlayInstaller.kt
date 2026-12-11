@@ -137,6 +137,8 @@ class HalOverlayInstaller(
             // audioserver parado/crash-loop (ex.: politica invalida) é falha real:
             // nesse caso o rollback NUNCA pode ser dispensado.
             val audioServerDead = audioServerState.isNotEmpty() && audioServerState != "running"
+            val stagedMissing = Regex("NP14_STAGE_MISSING=(\\S+)")
+                .findAll(result.stdout).map { it.groupValues[1] }.toList()
             // dumpsys sem permissão devolve 0 bytes: nesse caso NÃO sabemos se o HAL
             // carregou, então jamais revertemos por causa disso.
             val dumpUnreadable = dumpBytes == 0
@@ -178,7 +180,11 @@ class HalOverlayInstaller(
                     halLoaded = false,
                     rolledBack = false,
                     messagePtBr = "Falha ao montar o HAL v4 em /vendor: " + firstError(log) +
-                        " (root/ADB precisa estar ativo; nada foi alterado no HAL original).",
+                        if (stagedMissing.isEmpty()) {
+                            " (root/ADB precisa estar ativo; nada foi alterado no HAL original)."
+                        } else {
+                            " (arquivo não preparado: " + stagedMissing.joinToString(", ") + ")."
+                        },
                 )
             }
 
@@ -401,18 +407,31 @@ class HalOverlayInstaller(
     ): String {
         val mountBlock = buildString {
             libs.x86?.let {
-                appendLine("mountpoint -q /vendor/lib/hw/audio.primary.x86.so || mount -o bind '@@STAGE/$LIB_FILE_NAME' /vendor/lib/hw/audio.primary.x86.so")
+                appendLine(
+                    "mountpoint -q /vendor/lib/hw/audio.primary.x86.so || " +
+                        "mount -o bind \"$STAGE_DIR/$LIB_FILE_NAME\" /vendor/lib/hw/audio.primary.x86.so || echo NP14_MOUNT_FAIL_x86"
+                )
             }
             libs.x86_64?.let {
-                appendLine("mountpoint -q /vendor/lib64/hw/audio.primary.x86.so || mount -o bind '@@STAGE/$LIB64_FILE_NAME' /vendor/lib64/hw/audio.primary.x86.so")
+                appendLine(
+                    "mountpoint -q /vendor/lib64/hw/audio.primary.x86.so || " +
+                        "mount -o bind \"$STAGE_DIR/$LIB64_FILE_NAME\" /vendor/lib64/hw/audio.primary.x86.so || echo NP14_MOUNT_FAIL_x86_64"
+                )
             }
-            appendLine("mountpoint -q $POLICY_MOUNT_TARGET || mount -o bind '@@STAGE/$POLICY_FILE_NAME' $POLICY_MOUNT_TARGET")
+            appendLine(
+                "mountpoint -q $POLICY_MOUNT_TARGET || " +
+                    "mount -o bind \"$STAGE_DIR/$POLICY_FILE_NAME\" $POLICY_MOUNT_TARGET || echo NP14_MOUNT_FAIL_POLICY"
+            )
         }
 
         val copyBlock = buildString {
-            libs.x86?.let { appendLine("cp -f ${sq(it.absolutePath)} '@@STAGE/$LIB_FILE_NAME' || exit 21") }
-            libs.x86_64?.let { appendLine("cp -f ${sq(it.absolutePath)} '@@STAGE/$LIB64_FILE_NAME' || exit 22") }
-            appendLine("cp -f ${sq(policyFile.absolutePath)} '@@STAGE/$POLICY_FILE_NAME' || exit 23")
+            libs.x86?.let {
+                appendLine("cp -f ${sq(it.absolutePath)} \"$STAGE_DIR/$LIB_FILE_NAME\" || exit 21")
+            }
+            libs.x86_64?.let {
+                appendLine("cp -f ${sq(it.absolutePath)} \"$STAGE_DIR/$LIB64_FILE_NAME\" || exit 22")
+            }
+            appendLine("cp -f ${sq(policyFile.absolutePath)} \"$STAGE_DIR/$POLICY_FILE_NAME\" || exit 23")
         }
 
         val propBlock = buildString {
@@ -460,6 +479,9 @@ class HalOverlayInstaller(
             chcon u:object_r:vendor_hal_file:s0 "@@STAGE/$LIB64_FILE_NAME" 2>/dev/null
             chcon u:object_r:vendor_configs_file:s0 "@@STAGE/$POLICY_FILE_NAME" 2>/dev/null
             ls -lZ "@@STAGE" 2>/dev/null
+            for f in "@@STAGE/$LIB_FILE_NAME" "@@STAGE/$LIB64_FILE_NAME" "@@STAGE/$POLICY_FILE_NAME"; do
+              [ -s "@@f" ] || echo NP14_STAGE_MISSING=@@f
+            done
             echo MOUNT_PHASE=1
             $mountBlock
             if ! grep -q " $POLICY_MOUNT_TARGET " /proc/1/mountinfo 2>/dev/null; then

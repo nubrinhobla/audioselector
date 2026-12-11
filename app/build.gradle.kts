@@ -15,8 +15,8 @@ android {
         // Focado especificamente no Nexus Player 14 Android TV (LineageOS 21.0 x86_64 - Android 14 API 34)
         minSdk = 34
         targetSdk = 34
-        versionCode = 5
-        versionName = "4.0.1-np14-amd-x86_64"
+        versionCode = 6
+        versionName = "4.0.2-np14-amd-x86_64"
 
         ndk {
             abiFilters += listOf("x86_64", "x86")
