@@ -488,8 +488,8 @@ class HalOverlayInstaller(
               # Fallback: o processo do HAL mapeou o NOSSO inode (bind-mount ativo)?
               mnt_inode=`stat -c '%d:%i' /vendor/lib64/hw/audio.primary.x86.so 2>/dev/null`
               [ -z "@@mnt_inode" ] && mnt_inode=`stat -c '%d:%i' /vendor/lib/hw/audio.primary.x86.so 2>/dev/null`
-              stage_inode=`stat -c '%d:%i' "$STAGE/$LIB64_FILE_NAME" 2>/dev/null`
-              [ -z "@@stage_inode" ] && stage_inode=`stat -c '%d:%i' "$STAGE/$LIB_FILE_NAME" 2>/dev/null`
+              stage_inode=`stat -c '%d:%i' "@@STAGE/$LIB64_FILE_NAME" 2>/dev/null`
+              [ -z "@@stage_inode" ] && stage_inode=`stat -c '%d:%i' "@@STAGE/$LIB_FILE_NAME" 2>/dev/null`
               echo MOUNT_INODE=@@mnt_inode STAGE_INODE=@@stage_inode
               if [ -n "@@mnt_inode" ] && [ "@@mnt_inode" = "@@stage_inode" ]; then
                 for p in `pidof android.hardware.audio.service` `pidof vendor.audio-hal` `pidof audioserver`; do

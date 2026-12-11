@@ -145,7 +145,8 @@ gradle assembleDebug assembleRelease testDebugUnitTest
 O HAL em C pode ser validado sem NDK, apenas com `gcc`:
 
 ```bash
-tools/check-hal-syntax.sh     # gcc -fsyntax-only usando os shims de tools/abi-refs
+tools/check-hal-syntax.sh              # gcc -fsyntax-only usando os shims de tools/abi-refs
+python3 tools/check-hal-overlay-templates.py   # valida as templates de shell do instalador
 ```
 
 Ou automaticamente via GitHub Actions (`.github/workflows/ci.yml`), que gera o artefato **`AudioSelectorTV-debug-apk`** pronto para instalar no seu Nexus Player 14.
